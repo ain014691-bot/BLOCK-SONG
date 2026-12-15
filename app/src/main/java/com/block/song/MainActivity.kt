@@ -79,7 +79,7 @@ class MainActivity : Activity() {
         }
 
         val scroll = ScrollView(this).apply {
-            fillViewport = true
+            isFillViewport = true
             isVerticalScrollBarEnabled = false
         }
 
@@ -112,8 +112,8 @@ class MainActivity : Activity() {
 
         fun button(
             value: String,
-            action: () -> Unit,
-            primary: Boolean = false
+            primary: Boolean = false,
+            action: () -> Unit
         ): Button {
             return Button(this).apply {
                 text = value
@@ -138,7 +138,7 @@ class MainActivity : Activity() {
             primary: Boolean = false
         ) {
             parent.addView(
-                button(value, action, primary),
+                button(value, primary, action),
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     50
@@ -155,8 +155,7 @@ class MainActivity : Activity() {
                 background = rounded(CARD, 20f)
             }
 
-            val heading = text(title, 15f, PURPLE, true)
-            card.addView(heading)
+            card.addView(text(title, 15f, PURPLE, true))
 
             content.addView(
                 card,
@@ -207,18 +206,15 @@ class MainActivity : Activity() {
         }
 
         // HEADER
-        content.addView(
-            text("BLOCK SONG", 27f, WHITE, true)
-        )
+        content.addView(text("BLOCK SONG", 27f, WHITE, true))
         content.addView(
             text("Music Player  •  Meme Soundboard", 13f, MUTED)
         )
 
-        val line = View(this).apply {
-            setBackgroundColor(0xFF35313F.toInt())
-        }
         content.addView(
-            line,
+            View(this).apply {
+                setBackgroundColor(0xFF35313F.toInt())
+            },
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 1
@@ -254,13 +250,13 @@ class MainActivity : Activity() {
             )
         )
 
-        val gameButton = button("Masukkan Suara ke Game", {
+        val gameButton = button("Masukkan Suara ke Game", true) {
             Toast.makeText(
                 this,
                 "Fitur pengiriman audio belum tersedia",
                 Toast.LENGTH_LONG
             ).show()
-        }, true)
+        }
 
         gameButton.isEnabled = false
         gameButton.alpha = 0.45f
@@ -273,7 +269,7 @@ class MainActivity : Activity() {
             )
         )
 
-        // MUSIC
+        // MUSIC PLAYLIST
         val musicCard = section("MUSIC PLAYLIST")
 
         musicStatus = text("Pemutar musik siap", 13f, MUTED)
@@ -288,23 +284,28 @@ class MainActivity : Activity() {
         }
         musicCard.addView(playlist)
 
-        addButton(musicCard, "Play / Pause", {
-            if (player?.isPlaying == true) {
-                player?.pause()
-                musicStatus.text = "Musik dijeda"
-            } else {
-                if (player == null && songs.isNotEmpty()) {
-                    playSong(currentIndex)
+        addButton(
+            musicCard,
+            "Play / Pause",
+            {
+                if (player?.isPlaying == true) {
+                    player?.pause()
+                    musicStatus.text = "Musik dijeda"
                 } else {
-                    try {
-                        player?.start()
-                        musicStatus.text = "Musik diputar"
-                    } catch (_: Exception) {
-                        musicStatus.text = "Pilih lagu terlebih dahulu"
+                    if (player == null && songs.isNotEmpty()) {
+                        playSong(currentIndex)
+                    } else {
+                        try {
+                            player?.start()
+                            musicStatus.text = "Musik diputar"
+                        } catch (_: Exception) {
+                            musicStatus.text = "Pilih lagu terlebih dahulu"
+                        }
                     }
                 }
-            }
-        }, true)
+            },
+            true
+        )
 
         addButton(musicCard, "Stop Musik") {
             stopMusic()
@@ -352,6 +353,7 @@ class MainActivity : Activity() {
         )
 
         scroll.addView(content)
+
         root.addView(
             scroll,
             LinearLayout.LayoutParams(
@@ -433,6 +435,7 @@ class MainActivity : Activity() {
             addCategory(Intent.CATEGORY_OPENABLE)
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
+
         startActivityForResult(intent, requestCode)
     }
 
