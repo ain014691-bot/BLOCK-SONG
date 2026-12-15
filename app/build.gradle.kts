@@ -1,8 +1,8 @@
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
-
 
 android {
     namespace = "com.block.song"
@@ -21,14 +21,17 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
+
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
-    
+
 dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
-implementation("com.indidevs.android.virtumic:virtumic-service:0.1.0-beta.0")
+
+    implementation("com.indidevs.android.virtumic:virtumic-service:0.1.0-beta.0")
+    implementation("com.indidevs.android.virtumic:virtumic-core:0.1.0-alpha.0")
 }
