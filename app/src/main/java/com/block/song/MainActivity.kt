@@ -4,15 +4,21 @@ package com.block.song
 import android.app.Activity
 import android.os.Bundle
 import android.content.Intent
-import android.net.Uri
-import android.media.MediaPlayer
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
-import android.provider.OpenableColumns
+import android.media.MediaPlayer
+import android.net.Uri
 import android.view.Gravity
-import android.view.View
 import android.widget.*
+import rikka.shizuku.Shizuku
 
 class MainActivity : Activity() {
+
+    companion object {
+        private const val REQUEST_SHIZUKU = 1001
+        private const val PICK_SONG = 100
+        private const val PICK_MEME = 200
+    }
 
     private var player: MediaPlayer? = null
     private var memePlayer: MediaPlayer? = null
@@ -22,58 +28,98 @@ class MainActivity : Activity() {
     private val memes = mutableListOf<Uri>()
     private val memeNames = mutableListOf<String>()
 
-    private var currentIndex = -1
+    private var currentIndex = 0
 
-    private lateinit var status: TextView
+    private lateinit var shizukuStatus: TextView
+    private lateinit var musicStatus: TextView
     private lateinit var playlist: LinearLayout
     private lateinit var memeList: LinearLayout
-    private lateinit var volume: SeekBar
-    private lateinit var memeVolume: SeekBar
+
+    private var musicVolume = 0.8f
+    private var memeVolume = 1.0f
+
+    private val permissionListener =
+        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+            if (requestCode == REQUEST_SHIZUKU) {
+                runOnUiThread {
+                    updateShizukuStatus()
+                    Toast.makeText(
+                        this,
+                        if (grantResult == PackageManager.PERMISSION_GRANTED)
+                            "Izin Shizuku diberikan"
+                        else
+                            "Izin Shizuku ditolak",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        Shizuku.addRequestPermissionResultListener(permissionListener)
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(16, 16, 16, 12)
+            setPadding(24, 24, 24, 24)
         }
 
-        val title = TextView(this).apply {
-            text = "BLOCK SONG"
-            textSize = 26f
-            gravity = Gravity.CENTER
-            setPadding(0, 8, 0, 12)
-        }
-
-        status = TextView(this).apply {
-            text = "BLOCK SONG siap"
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setPadding(4, 8, 4, 12)
-        }
-
+        val scroll = ScrollView(this)
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
 
-        fun heading(textValue: String): TextView {
+        fun text(value: String, size: Float = 16f): TextView {
             return TextView(this).apply {
-                text = textValue
-                textSize = 17f
-                setPadding(4, 14, 4, 8)
+                text = value
+                textSize = size
+                setPadding(0, 12, 0, 12)
             }
         }
 
-        fun button(textValue: String, action: () -> Unit): Button {
+        fun button(value: String, action: () -> Unit): Button {
             return Button(this).apply {
-                text = textValue
+                text = value
                 setOnClickListener { action() }
             }
         }
 
-        content.addView(heading("MUSIC PLAYLIST"))
-        content.addView(button("+ TAMBAH LAGU") {
-            chooseAudio(100)
+        content.addView(text("BLOCK SONG", 28f))
+        musicStatus = text("Pemutar musik siap")
+        content.addView(musicStatus)
+
+        content.addView(text("SHIZUKU CONTROL", 20f))
+        shizukuStatus = text("Memeriksa Shizuku...")
+        content.addView(shizukuStatus)
+
+        content.addView(button("PERIKSA SHIZUKU") {
+            updateShizukuStatus()
+        })
+
+        content.addView(button("MINTA IZIN SHIZUKU") {
+            requestShizukuPermission()
+        })
+
+        content.addView(text("KONEKSI ROBLOX", 20f))
+        content.addView(text(
+            "Mesin pengiriman audio ke Roblox belum terpasang. " +
+            "Izin Shizuku saja belum cukup untuk mengirim suara ke mikrofon game."
+        ))
+
+        val gameButton = button("MASUKKAN SUARA KE GAME") {
+            Toast.makeText(
+                this,
+                "Fitur pengiriman audio belum tersedia",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+        gameButton.isEnabled = false
+        content.addView(gameButton)
+
+        content.addView(text("MUSIC PLAYLIST", 20f))
+        content.addView(button("TAMBAH LAGU") {
+            chooseAudio(PICK_SONG)
         })
 
         playlist = LinearLayout(this).apply {
@@ -81,119 +127,142 @@ class MainActivity : Activity() {
         }
         content.addView(playlist)
 
-        val musicControls = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-
-        musicControls.addView(button("▶") {
-            if (currentIndex >= 0) playSong(currentIndex)
-            else status.text = "Pilih lagu dahulu"
-        })
-
-        musicControls.addView(button("Ⅱ") {
+        content.addView(button("PLAY / PAUSE") {
             if (player?.isPlaying == true) {
                 player?.pause()
-                status.text = "Musik dijeda"
+                musicStatus.text = "Musik dijeda"
+            } else {
+                if (player == null && songs.isNotEmpty()) {
+                    playSong(currentIndex)
+                } else {
+                    player?.start()
+                    musicStatus.text = "Musik diputar"
+                }
             }
         })
 
-        musicControls.addView(button("■") {
+        content.addView(button("STOP MUSIK") {
             stopMusic()
         })
 
-        content.addView(musicControls)
-
-        content.addView(heading("VOLUME MUSIK"))
-
-        volume = SeekBar(this).apply {
+        content.addView(text("Volume Musik"))
+        val musicSeek = SeekBar(this).apply {
             max = 100
             progress = 80
-
-            setOnSeekBarChangeListener(
-                object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(
-                        seekBar: SeekBar?,
-                        progress: Int,
-                        fromUser: Boolean
-                    ) {
-                        val level = progress / 100f
-                        player?.setVolume(level, level)
-                    }
-
-                    override fun onStartTrackingTouch(
-                        seekBar: SeekBar?
-                    ) {}
-
-                    override fun onStopTrackingTouch(
-                        seekBar: SeekBar?
-                    ) {}
+            setOnSeekBarChangeListener(object :
+                SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(
+                    seekBar: SeekBar?,
+                    progress: Int,
+                    fromUser: Boolean
+                ) {
+                    musicVolume = progress / 100f
+                    player?.setVolume(musicVolume, musicVolume)
                 }
-            )
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
         }
+        content.addView(musicSeek)
 
-        content.addView(volume)
-
-        content.addView(heading("MEME SOUNDBOARD"))
-
-        content.addView(button("+ TAMBAH SUARA MEME") {
-            chooseAudio(200)
+        content.addView(text("MEME SOUNDBOARD", 20f))
+        content.addView(button("TAMBAH MEME / SOUND") {
+            chooseAudio(PICK_MEME)
         })
 
         memeList = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-
         content.addView(memeList)
 
-        content.addView(button("■ STOP MEME") {
+        content.addView(button("STOP MEME") {
             stopMeme()
         })
 
-        content.addView(heading("VOLUME MEME"))
-
-        memeVolume = SeekBar(this).apply {
+        content.addView(text("Volume Meme"))
+        val memeSeek = SeekBar(this).apply {
             max = 100
             progress = 100
-
-            setOnSeekBarChangeListener(
-                object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(
-                        seekBar: SeekBar?,
-                        progress: Int,
-                        fromUser: Boolean
-                    ) {
-                        val level = progress / 100f
-                        memePlayer?.setVolume(level, level)
-                    }
-
-                    override fun onStartTrackingTouch(
-                        seekBar: SeekBar?
-                    ) {}
-
-                    override fun onStopTrackingTouch(
-                        seekBar: SeekBar?
-                    ) {}
+            setOnSeekBarChangeListener(object :
+                SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(
+                    seekBar: SeekBar?,
+                    progress: Int,
+                    fromUser: Boolean
+                ) {
+                    memeVolume = progress / 100f
+                    memePlayer?.setVolume(memeVolume, memeVolume)
                 }
-            )
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
         }
+        content.addView(memeSeek)
 
-        content.addView(memeVolume)
-
-        val scroll = ScrollView(this).apply {
-            addView(content)
-        }
-
-        root.addView(title)
-        root.addView(status)
-
-        root.addView(scroll, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            0,
-            1f
-        ))
-
+        scroll.addView(content)
+        root.addView(scroll)
         setContentView(root)
+
+        updateShizukuStatus()
+    }
+
+    private fun updateShizukuStatus() {
+        val binderAlive = try {
+            Shizuku.pingBinder()
+        } catch (e: Exception) {
+            false
+        }
+
+        if (!binderAlive) {
+            shizukuStatus.text = "🔴 SHIZUKU TERPUTUS"
+            return
+        }
+
+        val granted = try {
+            Shizuku.checkSelfPermission() ==
+                PackageManager.PERMISSION_GRANTED
+        } catch (e: Exception) {
+            false
+        }
+
+        shizukuStatus.text = if (granted) {
+            "🟢 SHIZUKU TERHUBUNG - IZIN DIBERIKAN"
+        } else {
+            "🟡 SHIZUKU AKTIF - IZIN BELUM DIBERIKAN"
+        }
+    }
+
+    private fun requestShizukuPermission() {
+        try {
+            if (!Shizuku.pingBinder()) {
+                Toast.makeText(
+                    this,
+                    "Jalankan Shizuku terlebih dahulu",
+                    Toast.LENGTH_LONG
+                ).show()
+                updateShizukuStatus()
+                return
+            }
+
+            if (Shizuku.checkSelfPermission() ==
+                PackageManager.PERMISSION_GRANTED) {
+                Toast.makeText(
+                    this,
+                    "Izin Shizuku sudah aktif",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                Shizuku.requestPermission(REQUEST_SHIZUKU)
+            }
+
+            updateShizukuStatus()
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "Shizuku belum siap: ${e.message}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun chooseAudio(requestCode: Int) {
@@ -201,13 +270,11 @@ class MainActivity : Activity() {
             type = "audio/*"
             addCategory(Intent.CATEGORY_OPENABLE)
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
-
         startActivityForResult(intent, requestCode)
     }
 
+    @Deprecated("Deprecated in Android")
     override fun onActivityResult(
         requestCode: Int,
         resultCode: Int,
@@ -215,184 +282,124 @@ class MainActivity : Activity() {
     ) {
         super.onActivityResult(requestCode, resultCode, data)
 
-        if ((requestCode == 100 || requestCode == 200) &&
-            resultCode == RESULT_OK && data != null
-        ) {
-            val selected = mutableListOf<Uri>()
+        if (resultCode != RESULT_OK || data == null) return
 
-            data.clipData?.let { clip ->
-                for (i in 0 until clip.itemCount) {
-                    selected.add(clip.getItemAt(i).uri)
+        val uris = mutableListOf<Uri>()
+
+        data.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                uris.add(clip.getItemAt(i).uri)
+            }
+        } ?: data.data?.let {
+            uris.add(it)
+        }
+
+        for (uri in uris) {
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {}
+
+            val name = getAudioName(uri)
+
+            when (requestCode) {
+                PICK_SONG -> {
+                    songs.add(uri)
+                    songNames.add(name)
                 }
-            }
-
-            if (selected.isEmpty() && data.data != null) {
-                selected.add(data.data!!)
-            }
-
-            selected.forEach { uri ->
-                try {
-                    contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                } catch (_: Exception) {}
-
-                if (requestCode == 100) {
-                    if (!songs.contains(uri)) {
-                        songs.add(uri)
-                        songNames.add(getAudioName(uri))
-                    }
-                } else {
-                    if (!memes.contains(uri)) {
-                        memes.add(uri)
-                        memeNames.add(getAudioName(uri))
-                    }
+                PICK_MEME -> {
+                    memes.add(uri)
+                    memeNames.add(name)
                 }
-            }
-
-            if (requestCode == 100) {
-                refreshPlaylist()
-            } else {
-                refreshMemes()
             }
         }
+
+        refreshPlaylist()
+        refreshMemes()
     }
 
     private fun getAudioName(uri: Uri): String {
         var name = "Audio"
+        val cursor = contentResolver.query(
+            uri,
+            null,
+            null,
+            null,
+            null
+        )
 
-        contentResolver.query(
-            uri, null, null, null, null
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val column = cursor.getColumnIndex(
-                    OpenableColumns.DISPLAY_NAME
+        cursor?.use {
+            if (it.moveToFirst()) {
+                val index = it.getColumnIndex(
+                    android.provider.OpenableColumns.DISPLAY_NAME
                 )
-
-                if (column >= 0) {
-                    name = cursor.getString(column)
-                }
+                if (index >= 0) name = it.getString(index)
             }
         }
-
         return name
-    }
-
-    private fun addRow(
-        container: LinearLayout,
-        index: Int,
-        name: String,
-        action: () -> Unit
-    ) {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(4, 4, 4, 4)
-        }
-
-        val label = TextView(this).apply {
-            text = "${index + 1}. $name"
-            textSize = 13f
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-
-        val play = Button(this).apply {
-            text = "▶"
-            textSize = 12f
-            minWidth = 48
-            setOnClickListener { action() }
-        }
-
-        row.addView(label, LinearLayout.LayoutParams(
-            0,
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            1f
-        ))
-
-        row.addView(play)
-        container.addView(row)
-
-        container.addView(View(this).apply {
-            setBackgroundColor(0xFFCCCCCC.toInt())
-        }, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            1
-        ))
     }
 
     private fun refreshPlaylist() {
         playlist.removeAllViews()
 
-        songNames.forEachIndexed { index, name ->
-            addRow(playlist, index, name) {
-                playSong(index)
+        for (i in songNames.indices) {
+            val row = Button(this).apply {
+                text = "${i + 1}. ${songNames[i]}"
+                setOnClickListener {
+                    playSong(i)
+                }
             }
+            playlist.addView(row)
         }
-
-        status.text = "${songs.size} lagu di playlist"
     }
 
     private fun refreshMemes() {
         memeList.removeAllViews()
 
-        memeNames.forEachIndexed { index, name ->
-            addRow(memeList, index, name) {
-                playMeme(index)
+        for (i in memeNames.indices) {
+            val row = Button(this).apply {
+                text = "▶ ${memeNames[i]}"
+                setOnClickListener {
+                    playMeme(i)
+                }
             }
+            memeList.addView(row)
         }
-
-        status.text = "${memes.size} suara meme tersedia"
     }
 
     private fun playSong(index: Int) {
         if (index !in songs.indices) return
 
-        player?.release()
-        player = null
+        stopMusic()
         currentIndex = index
 
         try {
-            val mp = MediaPlayer()
-            player = mp
-
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(
-                        AudioAttributes.CONTENT_TYPE_MUSIC
-                    )
-                    .build()
-            )
-
-            mp.setDataSource(this, songs[index])
-
-            mp.setOnPreparedListener {
-                val level = volume.progress / 100f
-                it.setVolume(level, level)
-                it.start()
-                status.text = "Memutar: ${songNames[index]}"
+            player = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                setDataSource(this@MainActivity, songs[index])
+                setVolume(musicVolume, musicVolume)
+                setOnPreparedListener {
+                    it.start()
+                    musicStatus.text = "Memutar: ${songNames[index]}"
+                }
+                setOnCompletionListener {
+                    musicStatus.text = "Musik selesai"
+                }
+                setOnErrorListener { _, _, _ ->
+                    musicStatus.text = "Gagal memutar lagu"
+                    true
+                }
+                prepareAsync()
             }
-
-            mp.setOnCompletionListener {
-                it.release()
-                if (player === it) player = null
-                status.text = "Lagu selesai"
-            }
-
-            mp.setOnErrorListener { _, _, _ ->
-                stopMusic()
-                status.text = "Gagal memutar lagu"
-                true
-            }
-
-            status.text = "Memuat lagu..."
-            mp.prepareAsync()
-
-        } catch (_: Exception) {
-            stopMusic()
-            status.text = "Tidak bisa membuka lagu"
+        } catch (e: Exception) {
+            musicStatus.text = "Error: ${e.message}"
         }
     }
 
@@ -402,67 +409,50 @@ class MainActivity : Activity() {
         stopMeme()
 
         try {
-            val mp = MediaPlayer()
-            memePlayer = mp
-
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(
-                        AudioAttributes.CONTENT_TYPE_SONIFICATION
-                    )
-                    .build()
-            )
-
-            mp.setDataSource(this, memes[index])
-
-            mp.setOnPreparedListener {
-                val level = memeVolume.progress / 100f
-                it.setVolume(level, level)
-                it.start()
-                status.text = "Meme: ${memeNames[index]}"
+            memePlayer = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                setDataSource(this@MainActivity, memes[index])
+                setVolume(memeVolume, memeVolume)
+                setOnPreparedListener {
+                    it.start()
+                }
+                prepareAsync()
             }
-
-            mp.setOnCompletionListener {
-                it.release()
-                if (memePlayer === it) memePlayer = null
-                status.text = "Suara meme selesai"
-            }
-
-            mp.setOnErrorListener { _, _, _ ->
-                stopMeme()
-                status.text = "Gagal memutar meme"
-                true
-            }
-
-            status.text = "Memuat suara meme..."
-            mp.prepareAsync()
-
-        } catch (_: Exception) {
-            stopMeme()
-            status.text = "Tidak bisa membuka suara meme"
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "Gagal memutar meme",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
     private fun stopMusic() {
-        player?.release()
+        try {
+            player?.stop()
+            player?.release()
+        } catch (_: Exception) {}
         player = null
-        status.text = "Musik berhenti"
+        musicStatus.text = "Musik berhenti"
     }
 
     private fun stopMeme() {
-        memePlayer?.release()
+        try {
+            memePlayer?.stop()
+            memePlayer?.release()
+        } catch (_: Exception) {}
         memePlayer = null
-        status.text = "Suara meme berhenti"
     }
 
     override fun onDestroy() {
-        player?.release()
-        player = null
-
-        memePlayer?.release()
-        memePlayer = null
-
+        Shizuku.removeRequestPermissionResultListener(permissionListener)
+        stopMusic()
+        stopMeme()
         super.onDestroy()
     }
 }
