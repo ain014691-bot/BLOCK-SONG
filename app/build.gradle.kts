@@ -28,4 +28,5 @@ android {
 dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+implementation("com.indidevs.android.virtumic:virtumic-service:0.1.0-beta.0")
 }
