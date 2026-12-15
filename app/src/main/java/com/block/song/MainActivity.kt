@@ -15,97 +15,101 @@ import android.widget.*
 class MainActivity : Activity() {
 
     private var player: MediaPlayer? = null
+    private var memePlayer: MediaPlayer? = null
+
     private val songs = mutableListOf<Uri>()
     private val songNames = mutableListOf<String>()
+    private val memes = mutableListOf<Uri>()
+    private val memeNames = mutableListOf<String>()
+
     private var currentIndex = -1
 
     private lateinit var status: TextView
     private lateinit var playlist: LinearLayout
+    private lateinit var memeList: LinearLayout
     private lateinit var volume: SeekBar
+    private lateinit var memeVolume: SeekBar
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20, 24, 20, 16)
+            setPadding(16, 16, 16, 12)
         }
 
         val title = TextView(this).apply {
             text = "BLOCK SONG"
-            textSize = 28f
-            gravity = Gravity.CENTER
-            setPadding(0, 8, 0, 16)
-        }
-
-        status = TextView(this).apply {
-            text = "Playlist kosong"
-            textSize = 14f
+            textSize = 26f
             gravity = Gravity.CENTER
             setPadding(0, 8, 0, 12)
         }
 
-        val addButton = Button(this).apply {
-            text = "+ TAMBAH LAGU"
-            setOnClickListener { chooseSongs() }
+        status = TextView(this).apply {
+            text = "BLOCK SONG siap"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(4, 8, 4, 12)
         }
 
-        val playlistTitle = TextView(this).apply {
-            text = "PLAYLIST"
-            textSize = 18f
-            setPadding(4, 18, 4, 10)
-        }
-
-        playlist = LinearLayout(this).apply {
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
 
-        val scroll = ScrollView(this).apply {
-            addView(playlist)
+        fun heading(textValue: String): TextView {
+            return TextView(this).apply {
+                text = textValue
+                textSize = 17f
+                setPadding(4, 14, 4, 8)
+            }
         }
 
-        val controls = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, 12, 0, 4)
-        }
-
-        fun controlButton(label: String, action: () -> Unit): Button {
+        fun button(textValue: String, action: () -> Unit): Button {
             return Button(this).apply {
-                text = label
-                textSize = 13f
-                minWidth = 48
-                minHeight = 42
-                setPadding(4, 0, 4, 0)
+                text = textValue
                 setOnClickListener { action() }
             }
         }
 
-        controls.addView(controlButton("▶") {
+        content.addView(heading("MUSIC PLAYLIST"))
+        content.addView(button("+ TAMBAH LAGU") {
+            chooseAudio(100)
+        })
+
+        playlist = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        content.addView(playlist)
+
+        val musicControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+
+        musicControls.addView(button("▶") {
             if (currentIndex >= 0) playSong(currentIndex)
             else status.text = "Pilih lagu dahulu"
         })
 
-        controls.addView(controlButton("Ⅱ") {
+        musicControls.addView(button("Ⅱ") {
             if (player?.isPlaying == true) {
                 player?.pause()
                 status.text = "Musik dijeda"
             }
         })
 
-        controls.addView(controlButton("■") {
+        musicControls.addView(button("■") {
             stopMusic()
         })
 
-        val volumeLabel = TextView(this).apply {
-            text = "VOLUME"
-            textSize = 13f
-            setPadding(4, 10, 4, 0)
-        }
+        content.addView(musicControls)
+
+        content.addView(heading("VOLUME MUSIK"))
 
         volume = SeekBar(this).apply {
             max = 100
             progress = 80
+
             setOnSeekBarChangeListener(
                 object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(
@@ -117,27 +121,82 @@ class MainActivity : Activity() {
                         player?.setVolume(level, level)
                     }
 
-                    override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-                    override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                    override fun onStartTrackingTouch(
+                        seekBar: SeekBar?
+                    ) {}
+
+                    override fun onStopTrackingTouch(
+                        seekBar: SeekBar?
+                    ) {}
                 }
             )
         }
 
+        content.addView(volume)
+
+        content.addView(heading("MEME SOUNDBOARD"))
+
+        content.addView(button("+ TAMBAH SUARA MEME") {
+            chooseAudio(200)
+        })
+
+        memeList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        content.addView(memeList)
+
+        content.addView(button("■ STOP MEME") {
+            stopMeme()
+        })
+
+        content.addView(heading("VOLUME MEME"))
+
+        memeVolume = SeekBar(this).apply {
+            max = 100
+            progress = 100
+
+            setOnSeekBarChangeListener(
+                object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(
+                        seekBar: SeekBar?,
+                        progress: Int,
+                        fromUser: Boolean
+                    ) {
+                        val level = progress / 100f
+                        memePlayer?.setVolume(level, level)
+                    }
+
+                    override fun onStartTrackingTouch(
+                        seekBar: SeekBar?
+                    ) {}
+
+                    override fun onStopTrackingTouch(
+                        seekBar: SeekBar?
+                    ) {}
+                }
+            )
+        }
+
+        content.addView(memeVolume)
+
+        val scroll = ScrollView(this).apply {
+            addView(content)
+        }
+
         root.addView(title)
         root.addView(status)
-        root.addView(addButton)
-        root.addView(playlistTitle)
+
         root.addView(scroll, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            0,
+            1f
         ))
-        root.addView(controls)
-        root.addView(volumeLabel)
-        root.addView(volume)
 
         setContentView(root)
     }
 
-    private fun chooseSongs() {
+    private fun chooseAudio(requestCode: Int) {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             type = "audio/*"
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -145,7 +204,8 @@ class MainActivity : Activity() {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
-        startActivityForResult(intent, 100)
+
+        startActivityForResult(intent, requestCode)
     }
 
     override fun onActivityResult(
@@ -155,7 +215,9 @@ class MainActivity : Activity() {
     ) {
         super.onActivityResult(requestCode, resultCode, data)
 
-        if (requestCode == 100 && resultCode == RESULT_OK && data != null) {
+        if ((requestCode == 100 || requestCode == 200) &&
+            resultCode == RESULT_OK && data != null
+        ) {
             val selected = mutableListOf<Uri>()
 
             data.clipData?.let { clip ->
@@ -176,74 +238,112 @@ class MainActivity : Activity() {
                     )
                 } catch (_: Exception) {}
 
-                if (!songs.contains(uri)) {
-                    songs.add(uri)
-                    songNames.add(getSongName(uri))
+                if (requestCode == 100) {
+                    if (!songs.contains(uri)) {
+                        songs.add(uri)
+                        songNames.add(getAudioName(uri))
+                    }
+                } else {
+                    if (!memes.contains(uri)) {
+                        memes.add(uri)
+                        memeNames.add(getAudioName(uri))
+                    }
                 }
             }
 
-            refreshPlaylist()
+            if (requestCode == 100) {
+                refreshPlaylist()
+            } else {
+                refreshMemes()
+            }
         }
     }
 
-    private fun getSongName(uri: Uri): String {
-        var name = "Lagu"
-        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+    private fun getAudioName(uri: Uri): String {
+        var name = "Audio"
+
+        contentResolver.query(
+            uri, null, null, null, null
+        )?.use { cursor ->
             if (cursor.moveToFirst()) {
-                val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (column >= 0) name = cursor.getString(column)
+                val column = cursor.getColumnIndex(
+                    OpenableColumns.DISPLAY_NAME
+                )
+
+                if (column >= 0) {
+                    name = cursor.getString(column)
+                }
             }
         }
+
         return name
+    }
+
+    private fun addRow(
+        container: LinearLayout,
+        index: Int,
+        name: String,
+        action: () -> Unit
+    ) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(4, 4, 4, 4)
+        }
+
+        val label = TextView(this).apply {
+            text = "${index + 1}. $name"
+            textSize = 13f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+
+        val play = Button(this).apply {
+            text = "▶"
+            textSize = 12f
+            minWidth = 48
+            setOnClickListener { action() }
+        }
+
+        row.addView(label, LinearLayout.LayoutParams(
+            0,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            1f
+        ))
+
+        row.addView(play)
+        container.addView(row)
+
+        container.addView(View(this).apply {
+            setBackgroundColor(0xFFCCCCCC.toInt())
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            1
+        ))
     }
 
     private fun refreshPlaylist() {
         playlist.removeAllViews()
 
         songNames.forEachIndexed { index, name ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(4, 5, 4, 5)
+            addRow(playlist, index, name) {
+                playSong(index)
             }
-
-            val number = TextView(this).apply {
-                text = "${index + 1}."
-                textSize = 13f
-            }
-
-            val songName = TextView(this).apply {
-                text = name
-                textSize = 14f
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                setPadding(8, 0, 4, 0)
-            }
-
-            val play = Button(this).apply {
-                text = "▶"
-                textSize = 11f
-                minWidth = 42
-                minHeight = 38
-                setPadding(2, 0, 2, 0)
-                setOnClickListener { playSong(index) }
-            }
-
-            row.addView(number)
-            row.addView(songName, LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-            ))
-            row.addView(play)
-
-            playlist.addView(row)
-            playlist.addView(View(this).apply {
-                setBackgroundColor(0xFFDDDDDD.toInt())
-            }, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 1
-            ))
         }
 
         status.text = "${songs.size} lagu di playlist"
+    }
+
+    private fun refreshMemes() {
+        memeList.removeAllViews()
+
+        memeNames.forEachIndexed { index, name ->
+            addRow(memeList, index, name) {
+                playMeme(index)
+            }
+        }
+
+        status.text = "${memes.size} suara meme tersedia"
     }
 
     private fun playSong(index: Int) {
@@ -260,7 +360,9 @@ class MainActivity : Activity() {
             mp.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .setContentType(
+                        AudioAttributes.CONTENT_TYPE_MUSIC
+                    )
                     .build()
             )
 
@@ -274,15 +376,14 @@ class MainActivity : Activity() {
             }
 
             mp.setOnCompletionListener {
-                status.text = "Lagu selesai"
                 it.release()
-                player = null
+                if (player === it) player = null
+                status.text = "Lagu selesai"
             }
 
             mp.setOnErrorListener { _, _, _ ->
+                stopMusic()
                 status.text = "Gagal memutar lagu"
-                player?.release()
-                player = null
                 true
             }
 
@@ -290,9 +391,56 @@ class MainActivity : Activity() {
             mp.prepareAsync()
 
         } catch (_: Exception) {
+            stopMusic()
             status.text = "Tidak bisa membuka lagu"
-            player?.release()
-            player = null
+        }
+    }
+
+    private fun playMeme(index: Int) {
+        if (index !in memes.indices) return
+
+        stopMeme()
+
+        try {
+            val mp = MediaPlayer()
+            memePlayer = mp
+
+            mp.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(
+                        AudioAttributes.CONTENT_TYPE_SONIFICATION
+                    )
+                    .build()
+            )
+
+            mp.setDataSource(this, memes[index])
+
+            mp.setOnPreparedListener {
+                val level = memeVolume.progress / 100f
+                it.setVolume(level, level)
+                it.start()
+                status.text = "Meme: ${memeNames[index]}"
+            }
+
+            mp.setOnCompletionListener {
+                it.release()
+                if (memePlayer === it) memePlayer = null
+                status.text = "Suara meme selesai"
+            }
+
+            mp.setOnErrorListener { _, _, _ ->
+                stopMeme()
+                status.text = "Gagal memutar meme"
+                true
+            }
+
+            status.text = "Memuat suara meme..."
+            mp.prepareAsync()
+
+        } catch (_: Exception) {
+            stopMeme()
+            status.text = "Tidak bisa membuka suara meme"
         }
     }
 
@@ -302,9 +450,19 @@ class MainActivity : Activity() {
         status.text = "Musik berhenti"
     }
 
+    private fun stopMeme() {
+        memePlayer?.release()
+        memePlayer = null
+        status.text = "Suara meme berhenti"
+    }
+
     override fun onDestroy() {
         player?.release()
         player = null
+
+        memePlayer?.release()
+        memePlayer = null
+
         super.onDestroy()
     }
 }
