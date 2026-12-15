@@ -12,7 +12,6 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
-import android.view.View
 import android.widget.*
 import rikka.shizuku.Shizuku
 
@@ -23,11 +22,12 @@ class MainActivity : Activity() {
         private const val PICK_SONG = 100
         private const val PICK_MEME = 200
 
-        private const val BG = 0xFF101014.toInt()
-        private const val CARD = 0xFF1B1B22.toInt()
-        private const val PURPLE = 0xFF9B7BEA.toInt()
-        private const val WHITE = 0xFFF2F0F7.toInt()
+        private const val BG = 0xFF09090D.toInt()
+        private const val CARD = 0xFF15151C.toInt()
+        private const val PURPLE = 0xFFAA42F5.toInt()
+        private const val WHITE = 0xFFF5F2FA.toInt()
         private const val MUTED = 0xFFAAA6B5.toInt()
+        private const val BUTTON = 0xFF292932.toInt()
     }
 
     private var player: MediaPlayer? = null
@@ -42,11 +42,11 @@ class MainActivity : Activity() {
     private var musicVolume = 0.8f
     private var memeVolume = 1.0f
 
+    private lateinit var content: LinearLayout
     private lateinit var shizukuStatus: TextView
     private lateinit var musicStatus: TextView
     private lateinit var playlist: LinearLayout
     private lateinit var memeList: LinearLayout
-    private lateinit var content: LinearLayout
     private lateinit var playPauseButton: Button
 
     private val permissionListener =
@@ -87,63 +87,94 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
-            clipToPadding = false
         }
 
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(42), dp(18), dp(30))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
         }
 
         // HEADER
-        content.addView(makeText("BLOCK SONG", 27f, WHITE, true))
-        content.addView(
-            makeText("Music Player  •  Meme Soundboard", 13f, MUTED)
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(5), 0, dp(10))
+        }
+
+        header.addView(
+            makeText("BLOCK SONG", 27f, WHITE, true).apply {
+                gravity = Gravity.CENTER
+            }
         )
 
+        header.addView(
+            makeText("BY JULAK", 11f, PURPLE, true).apply {
+                gravity = Gravity.CENTER
+                letterSpacing = 0.18f
+            }
+        )
+
+        header.addView(
+            makeText(
+                "Music Player  •  Meme Soundboard",
+                12f,
+                MUTED
+            ).apply {
+                gravity = Gravity.CENTER
+            }
+        )
+
+        content.addView(header)
+
         content.addView(
-            View(this).apply {
-                setBackgroundColor(0xFF35313F.toInt())
+            android.view.View(this).apply {
+                setBackgroundColor(0xFF382448.toInt())
             },
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(1)
             ).apply {
-                topMargin = dp(20)
-                bottomMargin = dp(22)
+                bottomMargin = dp(10)
             }
         )
 
         // SHIZUKU
         val shizukuCard = makeSection("SHIZUKU CONTROL")
 
-        shizukuStatus = makeText("Memeriksa Shizuku...", 13f)
+        shizukuStatus = makeText("Memeriksa Shizuku...", 12f)
         shizukuCard.addView(shizukuStatus)
 
-        addButton(shizukuCard, "Periksa Shizuku") {
+        val shizukuRow = horizontalRow()
+        shizukuCard.addView(shizukuRow)
+
+        addButton(
+            shizukuRow,
+            "Periksa",
+            weight = 1f
+        ) {
             updateShizukuStatus()
         }
 
-        addButton(shizukuCard, "Minta Izin Shizuku") {
+        addButton(
+            shizukuRow,
+            "Minta Izin",
+            weight = 1f
+        ) {
             requestShizukuPermission()
         }
 
-        // KONEKSI GAME
+        // GAME
         val gameCard = makeSection("KONEKSI GAME")
 
         gameCard.addView(
             makeText(
-                "Mesin pengiriman audio ke mikrofon game belum terpasang. " +
-                    "Izin Shizuku saja belum cukup untuk mengirim suara ke game.",
-                13f,
+                "Mesin pengiriman audio ke mikrofon game belum terpasang.",
+                12f,
                 MUTED
             )
         )
 
-        val gameButton = makeButton(
-            "Masukkan Suara ke Game",
-            true
-        ) {
+        val gameButton = makeButton("Masukkan Suara ke Game", true) {
             Toast.makeText(
                 this,
                 "Fitur pengiriman audio belum tersedia",
@@ -154,34 +185,49 @@ class MainActivity : Activity() {
         gameButton.isEnabled = false
         gameButton.alpha = 0.45f
 
-        gameCard.addView(gameButton, fullWidthParams(dp(50)))
+        gameCard.addView(
+            gameButton,
+            fullWidthParams(dp(40))
+        )
 
         // MUSIC
         val musicCard = makeSection("MUSIC PLAYLIST")
 
-        musicStatus = makeText("Pemutar musik siap", 13f, MUTED)
+        musicStatus = makeText("Pemutar musik siap", 12f, MUTED)
         musicCard.addView(musicStatus)
 
-        addButton(musicCard, "+ Tambah Lagu") {
+        val musicRow = horizontalRow()
+        musicCard.addView(musicRow)
+
+        addButton(
+            musicRow,
+            "+ Lagu",
+            weight = 1.1f
+        ) {
             chooseAudio(PICK_SONG)
+        }
+
+        playPauseButton = addButton(
+            musicRow,
+            "▶ Putar",
+            primary = true,
+            weight = 1f
+        ) {
+            toggleMusic()
+        }
+
+        addButton(
+            musicRow,
+            "■ Stop",
+            weight = 0.85f
+        ) {
+            stopMusic()
         }
 
         playlist = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
         musicCard.addView(playlist)
-
-        playPauseButton = addButton(
-            musicCard,
-            "▶  Putar",
-            true
-        ) {
-            toggleMusic()
-        }
-
-        addButton(musicCard, "■  Stop Musik") {
-            stopMusic()
-        }
 
         addVolume(musicCard, "Volume Musik", 80) {
             musicVolume = it / 100f
@@ -192,21 +238,32 @@ class MainActivity : Activity() {
         val memeCard = makeSection("MEME SOUNDBOARD")
 
         memeCard.addView(
-            makeText("Pilih suara untuk memutarnya.", 13f, MUTED)
+            makeText("Pilih suara untuk memutarnya.", 12f, MUTED)
         )
 
-        addButton(memeCard, "+ Tambah Meme / Sound") {
+        val memeRow = horizontalRow()
+        memeCard.addView(memeRow)
+
+        addButton(
+            memeRow,
+            "+ Tambah Meme / Sound",
+            weight = 1.3f
+        ) {
             chooseAudio(PICK_MEME)
+        }
+
+        addButton(
+            memeRow,
+            "■ Stop Meme",
+            weight = 0.9f
+        ) {
+            stopMeme()
         }
 
         memeList = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
         memeCard.addView(memeList)
-
-        addButton(memeCard, "■  Stop Meme") {
-            stopMeme()
-        }
 
         addVolume(memeCard, "Volume Meme", 100) {
             memeVolume = it / 100f
@@ -215,12 +272,12 @@ class MainActivity : Activity() {
 
         content.addView(
             makeText(
-                "BLOCK SONG  •  Versi Pengembangan",
-                11f,
+                "BLOCK SONG  •  BY JULAK",
+                10f,
                 MUTED
             ).apply {
                 gravity = Gravity.CENTER
-                setPadding(0, dp(14), 0, dp(14))
+                setPadding(0, dp(7), 0, dp(5))
             }
         )
 
@@ -237,9 +294,10 @@ class MainActivity : Activity() {
         updateShizukuStatus()
     }
 
+    // TEXT
     private fun makeText(
         value: String,
-        size: Float = 14f,
+        size: Float = 13f,
         color: Int = WHITE,
         bold: Boolean = false
     ): TextView {
@@ -247,21 +305,25 @@ class MainActivity : Activity() {
             text = value
             textSize = size
             setTextColor(color)
+
             if (bold) setTypeface(null, Typeface.BOLD)
-            setPadding(0, dp(5), 0, dp(5))
+
+            setPadding(0, dp(3), 0, dp(3))
         }
     }
 
+    // BACKGROUND
     private fun rounded(
         color: Int,
-        radius: Float
+        radius: Int
     ): GradientDrawable {
         return GradientDrawable().apply {
             setColor(color)
-            cornerRadius = dp(radius.toInt()).toFloat()
+            cornerRadius = dp(radius).toFloat()
         }
     }
 
+    // BUTTON
     private fun makeButton(
         value: String,
         primary: Boolean = false,
@@ -269,24 +331,41 @@ class MainActivity : Activity() {
     ): Button {
         return Button(this).apply {
             text = value
-            textSize = 13f
+            textSize = 12f
             isAllCaps = false
+            minHeight = dp(38)
+            minimumHeight = dp(38)
+            setPadding(dp(4), 0, dp(4), 0)
+
             setTextColor(if (primary) Color.BLACK else WHITE)
+
             background = rounded(
-                if (primary) PURPLE else 0xFF30303A.toInt(),
-                16f
+                if (primary) PURPLE else BUTTON,
+                14
             )
+
             elevation = 0f
-            minHeight = dp(48)
-            setPadding(dp(12), dp(5), dp(12), dp(5))
-            setOnClickListener { action() }
+
+            setOnClickListener {
+                action()
+            }
         }
     }
 
+    // HORIZONTAL ROW
+    private fun horizontalRow(): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+    }
+
+    // ADD BUTTON
     private fun addButton(
         parent: LinearLayout,
         value: String,
         primary: Boolean = false,
+        weight: Float = 1f,
         action: () -> Unit
     ): Button {
         val button = makeButton(value, primary, action)
@@ -294,25 +373,30 @@ class MainActivity : Activity() {
         parent.addView(
             button,
             LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(48)
+                0,
+                dp(40),
+                weight
             ).apply {
-                bottomMargin = dp(10)
+                marginEnd = dp(5)
                 topMargin = dp(3)
+                bottomMargin = dp(5)
             }
         )
 
         return button
     }
 
+    // SECTION
     private fun makeSection(title: String): LinearLayout {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(15), dp(16), dp(16))
-            background = rounded(CARD, 20f)
+            setPadding(dp(12), dp(9), dp(12), dp(10))
+            background = rounded(CARD, 18)
         }
 
-        card.addView(makeText(title, 15f, PURPLE, true))
+        card.addView(
+            makeText(title, 14f, PURPLE, true)
+        )
 
         content.addView(
             card,
@@ -320,13 +404,14 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(16)
+                bottomMargin = dp(9)
             }
         )
 
         return card
     }
 
+    // LAYOUT
     private fun fullWidthParams(height: Int): LinearLayout.LayoutParams {
         return LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -334,19 +419,36 @@ class MainActivity : Activity() {
         )
     }
 
+    // VOLUME
     private fun addVolume(
         parent: LinearLayout,
         label: String,
         initial: Int,
         onChange: (Int) -> Unit
     ) {
-        parent.addView(makeText(label, 13f, MUTED))
+        val labelRow = horizontalRow()
+
+        labelRow.addView(
+            makeText(label, 12f, MUTED),
+            LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            )
+        )
+
+        val valueText = makeText("$initial%", 11f, WHITE)
+        labelRow.addView(valueText)
+
+        parent.addView(labelRow)
 
         val seek = SeekBar(this).apply {
             max = 100
             progress = initial
+
             progressTintList =
                 android.content.res.ColorStateList.valueOf(PURPLE)
+
             thumbTintList =
                 android.content.res.ColorStateList.valueOf(PURPLE)
 
@@ -357,6 +459,7 @@ class MainActivity : Activity() {
                         progress: Int,
                         fromUser: Boolean
                     ) {
+                        valueText.text = "$progress%"
                         onChange(progress)
                     }
 
@@ -370,7 +473,7 @@ class MainActivity : Activity() {
             seek,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(45)
+                dp(32)
             )
         )
     }
@@ -378,7 +481,12 @@ class MainActivity : Activity() {
     // PLAY PAUSE
     private fun updatePlayPauseButton(playing: Boolean) {
         if (!::playPauseButton.isInitialized) return
-        playPauseButton.text = if (playing) "Ⅱ  Jeda" else "▶  Putar"
+
+        playPauseButton.text = if (playing) {
+            "Ⅱ Jeda"
+        } else {
+            "▶ Putar"
+        }
     }
 
     private fun toggleMusic() {
@@ -412,7 +520,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // SHIZUKU
+    // SHIZUKU STATUS
     private fun updateShizukuStatus() {
         val binderAlive = try {
             Shizuku.pingBinder()
@@ -444,6 +552,7 @@ class MainActivity : Activity() {
         }
     }
 
+    // REQUEST SHIZUKU
     private fun requestShizukuPermission() {
         try {
             if (!Shizuku.pingBinder()) {
@@ -478,13 +587,14 @@ class MainActivity : Activity() {
         }
     }
 
-    // AUDIO PICKER
+    // CHOOSE AUDIO
     private fun chooseAudio(requestCode: Int) {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             type = "audio/*"
             addCategory(Intent.CATEGORY_OPENABLE)
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
+
         startActivityForResult(intent, requestCode)
     }
 
@@ -524,6 +634,7 @@ class MainActivity : Activity() {
                     songs.add(uri)
                     songNames.add(name)
                 }
+
                 PICK_MEME -> {
                     memes.add(uri)
                     memeNames.add(name)
@@ -535,6 +646,7 @@ class MainActivity : Activity() {
         refreshMemes()
     }
 
+    // AUDIO NAME
     private fun getAudioName(uri: Uri): String {
         var name = "Audio"
 
@@ -543,51 +655,49 @@ class MainActivity : Activity() {
                 val index = it.getColumnIndex(
                     android.provider.OpenableColumns.DISPLAY_NAME
                 )
+
                 if (index >= 0) {
                     name = it.getString(index) ?: "Audio"
                 }
             }
         }
+
         return name
     }
 
+    // PLAYLIST
     private fun refreshPlaylist() {
         playlist.removeAllViews()
 
         for (i in songNames.indices) {
-            val row = makeButton("${i + 1}.  ${songNames[i]}") {
+            val row = makeButton("${i + 1}. ${songNames[i]}") {
                 playSong(i)
             }
 
             playlist.addView(
                 row,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    dp(48)
-                ).apply {
-                    topMargin = dp(5)
-                    bottomMargin = dp(5)
+                fullWidthParams(dp(34)).apply {
+                    topMargin = dp(3)
+                    bottomMargin = dp(3)
                 }
             )
         }
     }
 
+    // MEME LIST
     private fun refreshMemes() {
         memeList.removeAllViews()
 
         for (i in memeNames.indices) {
-            val row = makeButton("▶  ${memeNames[i]}") {
+            val row = makeButton("▶ ${memeNames[i]}") {
                 playMeme(i)
             }
 
             memeList.addView(
                 row,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    dp(48)
-                ).apply {
-                    topMargin = dp(5)
-                    bottomMargin = dp(5)
+                fullWidthParams(dp(34)).apply {
+                    topMargin = dp(3)
+                    bottomMargin = dp(3)
                 }
             )
         }
@@ -683,6 +793,7 @@ class MainActivity : Activity() {
         musicStatus.text = "Musik berhenti"
     }
 
+    // STOP MEME
     private fun stopMeme() {
         try {
             memePlayer?.stop()
