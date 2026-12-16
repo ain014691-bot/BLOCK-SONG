@@ -1,3 +1,4 @@
+
 package com.block.song
 
 import android.content.ComponentName
@@ -12,31 +13,38 @@ import android.util.Log
 import rikka.shizuku.Shizuku
 import java.util.concurrent.Executors
 
-/**
- * App side: connects to [ShellService] through Shizuku and sends it commands.
- * All binder calls run on [io]; callbacks come back on the main thread.
- */
 object Engine {
-    private const val TAG = "MemeMic"
+
+    private const val TAG = "BLOCK_SONG_ENGINE"
     private const val PERM_REQ = 4242
+    private const val CHUNK_SIZE = 256 * 1024
 
-    enum class ShizukuState { NOT_RUNNING, NO_PERMISSION, READY }
+    enum class ShizukuState {
+        NOT_RUNNING, NO_PERMISSION, READY
+    }
 
-    val io = Executors.newSingleThreadExecutor { Thread(it, "mememic-io") }
+    val io = Executors.newSingleThreadExecutor {
+        Thread(it, "block-song-engine")
+    }
+
     private val main = Handler(Looper.getMainLooper())
 
-    @Volatile private var binder: IBinder? = null
-    private val waiting = ArrayList<(String?) -> Unit>()
-    @Volatile var live = false
+    @Volatile
+    private var binder: IBinder? = null
+
+    @Volatile
+    var live = false
         private set
 
-    /** Notified (main thread) when live state changes */
+    private val waiting = ArrayList<(String?) -> Unit>()
+
     val listeners = ArrayList<() -> Unit>()
 
     fun shizukuState(): ShizukuState = when {
         !Shizuku.pingBinder() -> ShizukuState.NOT_RUNNING
         Shizuku.isPreV11() -> ShizukuState.NOT_RUNNING
-        Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED -> ShizukuState.NO_PERMISSION
+        Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED ->
+            ShizukuState.NO_PERMISSION
         else -> ShizukuState.READY
     }
 
@@ -44,177 +52,515 @@ object Engine {
         runCatching { Shizuku.requestPermission(PERM_REQ) }
     }
 
-    private fun args(ctx: Context) = Shizuku.UserServiceArgs(ComponentName(ctx.packageName, ShellService::class.java.name))
-        .daemon(false)                 // dies with the app: never leaves the mic hijacked
-        .processNameSuffix("shell")
-        .debuggable(BuildConfig.DEBUG)
-        .version(BuildConfig.VERSION_CODE)
+    private fun args(ctx: Context) =
+        Shizuku.UserServiceArgs(
+            ComponentName(
+                ctx.packageName,
+                ShellService::class.java.name
+            )
+        )
+            .daemon(false)
+            .processNameSuffix("shell")
+            .debuggable(BuildConfig.DEBUG)
+            .version(BuildConfig.VERSION_CODE)
 
     private val conn = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+
+        override fun onServiceConnected(
+            name: ComponentName?,
+            service: IBinder?
+        ) {
             binder = service
-            flush(if (service?.pingBinder() == true) null else "Shell service is not responding")
+            flush(
+                if (service?.pingBinder() == true) null
+                else "Shell service tidak merespons"
+            )
         }
+
         override fun onServiceDisconnected(name: ComponentName?) {
             binder = null
             setLive(false)
         }
     }
 
-    private fun flush(err: String?) {
-        val l = synchronized(waiting) { ArrayList(waiting).also { waiting.clear() } }
-        l.forEach { cb -> io.execute { cb(err) } }
+    private fun flush(error: String?) {
+        val callbacks = synchronized(waiting) {
+            ArrayList(waiting).also { waiting.clear() }
+        }
+
+        callbacks.forEach { callback ->
+            io.execute { callback(error) }
+        }
     }
 
-    /** Make sure the shell service is running; [then] runs on [io] with an error or null */
-    private fun ensureBound(ctx: Context, then: (String?) -> Unit) {
-        if (binder?.pingBinder() == true) { io.execute { then(null) }; return }
+    private fun ensureBound(
+        ctx: Context,
+        callback: (String?) -> Unit
+    ) {
+        if (binder?.pingBinder() == true) {
+            io.execute { callback(null) }
+            return
+        }
+
         when (shizukuState()) {
-            ShizukuState.NOT_RUNNING -> { io.execute { then("Shizuku is not running. Open the Shizuku app and start it.") }; return }
-            ShizukuState.NO_PERMISSION -> { io.execute { then("MemeMic doesn't have Shizuku permission yet.") }; return }
+            ShizukuState.NOT_RUNNING -> {
+                io.execute {
+                    callback("Shizuku belum berjalan")
+                }
+                return
+            }
+
+            ShizukuState.NO_PERMISSION -> {
+                io.execute {
+                    callback("Izin Shizuku belum diberikan")
+                }
+                return
+            }
+
             else -> {}
         }
-        val first = synchronized(waiting) { waiting += then; waiting.size == 1 }
-        if (!first) return
-        main.post {
-            runCatching { Shizuku.bindUserService(args(ctx.applicationContext), conn) }
-                .onFailure { flush("Could not start the shell service: ${it.message}") }
+
+        val first = synchronized(waiting) {
+            waiting.add(callback)
+            waiting.size == 1
         }
-        // don't hang forever if Shizuku never calls back
-        main.postDelayed({ if (binder == null) flush("Timed out starting the shell service (restart Shizuku and try again)") }, 15000)
+
+        if (!first) return
+
+        main.post {
+            runCatching {
+                Shizuku.bindUserService(
+                    args(ctx.applicationContext),
+                    conn
+                )
+            }.onFailure {
+                flush("Gagal menjalankan ShellService: ${it.message}")
+            }
+        }
+
+        main.postDelayed({
+            if (binder == null) {
+                flush("Timeout menghubungkan ShellService")
+            }
+        }, 15000)
     }
 
-    private inline fun <T> call(code: Int, write: (Parcel) -> Unit, read: (Parcel) -> T): T {
-        val b = binder ?: throw IllegalStateException("not connected")
-        val d = Parcel.obtain(); val r = Parcel.obtain()
+    private inline fun <T> call(
+        code: Int,
+        write: (Parcel) -> Unit,
+        read: (Parcel) -> T
+    ): T {
+        val service = binder
+            ?: throw IllegalStateException("Binder belum terhubung")
+
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+
         try {
-            write(d)
-            b.transact(code, d, r, 0)
-            return read(r)
-        } finally { d.recycle(); r.recycle() }
+            write(data)
+
+            val handled = service.transact(
+                code,
+                data,
+                reply,
+                0
+            )
+
+            if (!handled) {
+                throw IllegalStateException(
+                    "Transaksi Binder ditolak: $code"
+                )
+            }
+
+            reply.setDataPosition(0)
+
+            return read(reply)
+
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
     }
 
-    private fun setLive(v: Boolean) {
-        if (live == v) return
-        live = v
-        main.post { listeners.toList().forEach { it() } }
+    private fun setLive(value: Boolean) {
+        if (live == value) return
+
+        live = value
+
+        main.post {
+            listeners.toList().forEach {
+                runCatching { it() }
+            }
+        }
     }
 
-    // ---------------------------------------------------------------- commands
+    fun start(
+        ctx: Context,
+        targetPkg: String,
+        micGain: Float,
+        memeGain: Float,
+        echoCancel: Boolean,
+        done: (String?) -> Unit
+    ) {
+        val uid = runCatching {
+            ctx.packageManager.getApplicationInfo(
+                targetPkg,
+                0
+            ).uid
+        }.getOrNull()
 
-    /** Start injecting into [targetPkg]. Callback (main thread) gets an error message or null. */
-    fun start(ctx: Context, targetPkg: String, micGain: Float, memeGain: Float, echoCancel: Boolean, done: (String?) -> Unit) {
-        val uid = runCatching { ctx.packageManager.getApplicationInfo(targetPkg, 0).uid }.getOrNull()
-        if (uid == null) { done("$targetPkg is not installed"); return }
-        ensureBound(ctx) { err ->
-            val res = err ?: runCatching {
-                call(ShellService.TX_START, { it.writeInt(uid); it.writeFloat(micGain); it.writeFloat(memeGain); it.writeInt(if (echoCancel) 1 else 0) }) { it.readString() }
-                    ?.takeIf { it.isNotEmpty() }
-            }.getOrElse { "Shell service error: ${it.message}" }
-            setLive(res == null)
-            main.post { done(res) }
+        if (uid == null) {
+            done("$targetPkg tidak ditemukan")
+            return
+        }
+
+        ensureBound(ctx) { error ->
+
+            val result = error ?: runCatching {
+                call(
+                    ShellService.TX_START,
+                    {
+                        it.writeInt(uid)
+                        it.writeFloat(micGain)
+                        it.writeFloat(memeGain)
+                        it.writeInt(if (echoCancel) 1 else 0)
+                    }
+                ) {
+                    it.readString()?.takeIf { value ->
+                        value.isNotEmpty()
+                    }
+                }
+            }.getOrElse {
+                "Gagal memulai Engine: ${it.message}"
+            }
+
+            setLive(result == null)
+
+            main.post {
+                done(result)
+            }
         }
     }
 
     fun stop(ctx: Context) {
         io.execute {
-            runCatching { if (binder != null) call(ShellService.TX_STOP, {}) { it.readInt() } }
+            runCatching {
+                if (binder != null) {
+                    call(
+                        ShellService.TX_STOP,
+                        {},
+                        { it.readInt() }
+                    )
+                }
+            }
+
             setLive(false)
-            // unbind + kill the shell process: real mic goes back to normal for sure
-            main.post { runCatching { Shizuku.unbindUserService(args(ctx.applicationContext), conn, true) }; binder = null }
+
+            main.post {
+                runCatching {
+                    Shizuku.unbindUserService(
+                        args(ctx.applicationContext),
+                        conn,
+                        true
+                    )
+                }
+
+                binder = null
+            }
         }
     }
 
     fun setGains(mic: Float, meme: Float) {
-        io.execute { runCatching { if (binder != null) call(ShellService.TX_GAINS, { it.writeFloat(mic); it.writeFloat(meme) }) { it.readInt() } } }
+        io.execute {
+            runCatching {
+                if (binder != null) {
+                    call(
+                        ShellService.TX_GAINS,
+                        {
+                            it.writeFloat(mic)
+                            it.writeFloat(meme)
+                        },
+                        { it.readInt() }
+                    )
+                }
+            }
+        }
     }
 
-    /** Send a sound into the mic. [done] (main thread) gets an error message or null. */
-    fun play(ctx: Context, sound: SoundStore.Sound, done: ((String?) -> Unit)? = null) {
-        if (!live) { done?.invoke("Press Start first"); return }
+    fun play(
+        ctx: Context,
+        sound: SoundStore.Sound,
+        done: ((String?) -> Unit)? = null
+    ) {
+        if (!live) {
+            done?.invoke("Engine belum aktif")
+            return
+        }
+
         io.execute {
-            val err = runCatching {
+
+            val error = try {
+
                 val pcm = SoundStore.pcmFile(ctx, sound)
-                val samples = (pcm.length() / 2).toInt()
-                val has = call(ShellService.TX_HAS, { it.writeString(sound.id); it.writeInt(samples) }) { it.readInt() } == 1
-                if (!has) {
-                    // upload in 256 KB chunks (binder transactions are limited to ~1 MB)
+
+                require(pcm.length() > 0) {
+                    "File PCM kosong"
+                }
+
+                require(pcm.length() % 2L == 0L) {
+                    "Ukuran PCM tidak valid"
+                }
+
+                val samplesLong = pcm.length() / 2L
+
+                require(samplesLong <= Int.MAX_VALUE) {
+                    "File audio terlalu besar"
+                }
+
+                val samples = samplesLong.toInt()
+
+                val exists = call(
+                    ShellService.TX_HAS,
+                    {
+                        it.writeString(sound.id)
+                        it.writeInt(samples)
+                    },
+                    { it.readInt() }
+                )
+
+                if (exists != 1) {
+
                     val bytes = pcm.readBytes()
-                    val chunk = 256 * 1024
-                    var off = 0
-                    while (off < bytes.size) {
-                        val end = minOf(bytes.size, off + chunk)
-                        val part = bytes.copyOfRange(off, end)
-                        val so = off / 2
-                        call(ShellService.TX_UPLOAD, { it.writeString(sound.id); it.writeInt(so); it.writeInt(samples); it.writeByteArray(part) }) { it.readInt() }
-                        off = end
+
+                    require(bytes.size == pcm.length().toInt()) {
+                        "Gagal membaca seluruh PCM"
+                    }
+
+                    var offset = 0
+
+                    while (offset < bytes.size) {
+
+                        val end = minOf(
+                            bytes.size,
+                            offset + CHUNK_SIZE
+                        )
+
+                        val chunk = bytes.copyOfRange(
+                            offset,
+                            end
+                        )
+
+                        val sampleOffset = offset / 2
+
+                        val uploaded = call(
+                            ShellService.TX_UPLOAD,
+                            {
+                                it.writeString(sound.id)
+                                it.writeInt(sampleOffset)
+                                it.writeInt(samples)
+                                it.writeByteArray(chunk)
+                            },
+                            { it.readInt() }
+                        )
+
+                        if (uploaded != 1) {
+                            throw IllegalStateException(
+                                "UPLOAD GAGAL pada byte $offset"
+                            )
+                        }
+
+                        offset = end
                     }
                 }
-                val ok = call(ShellService.TX_PLAY, { it.writeString(sound.id) }) { it.readInt() } == 1
-                if (ok) monitor(ctx, sound)
-                if (ok) null else "Sound didn't load"
-            }.getOrElse { "Couldn't play: ${it.message}" }
-            if (done != null) main.post { done(err) }
+
+                val played = call(
+                    ShellService.TX_PLAY,
+                    {
+                        it.writeString(sound.id)
+                    },
+                    { it.readInt() }
+                )
+
+                if (played != 1) {
+                    throw IllegalStateException(
+                        "TX_PLAY ditolak ShellService"
+                    )
+                }
+
+                monitor(ctx, sound)
+
+                null
+
+            } catch (e: Exception) {
+                Log.e(TAG, "PLAY ERROR", e)
+                "Gagal: ${e.message}"
+            }
+
+            if (done != null) {
+                main.post {
+                    done(error)
+                }
+            }
         }
     }
 
-    // ---------------------------------------------------------------- hear it yourself
+    private val monitors =
+        ArrayList<Pair<String, android.media.AudioTrack>>()
 
-    private val monitors = ArrayList<Pair<String, android.media.AudioTrack>>()
+    private fun monitor(
+        ctx: Context,
+        sound: SoundStore.Sound
+    ) {
+        val volume = Prefs.monitorVol(ctx) / 100f
 
-    /** Also play the meme quietly on this phone, at the "Memes in your ear" volume (0 = off). Runs on [io]. */
-    private fun monitor(ctx: Context, sound: SoundStore.Sound) {
-        val vol = Prefs.monitorVol(ctx) / 100f
-        if (vol <= 0f) return
+        if (volume <= 0f) return
+
         runCatching {
-            val bytes = SoundStore.pcmFile(ctx, sound).readBytes()
+
+            val bytes = SoundStore.pcmFile(
+                ctx,
+                sound
+            ).readBytes()
+
             val pcm = ShortArray(bytes.size / 2)
-            java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm)
-            val t = android.media.AudioTrack.Builder()
-                .setAudioAttributes(android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_GAME)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-                .setAudioFormat(android.media.AudioFormat.Builder().setSampleRate(ShellService.SR)
-                    .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
-                    .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).build())
-                .setTransferMode(android.media.AudioTrack.MODE_STATIC)
-                .setBufferSizeInBytes(maxOf(pcm.size * 2, 4096))
+
+            java.nio.ByteBuffer.wrap(bytes)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .asShortBuffer()
+                .get(pcm)
+
+            val track = android.media.AudioTrack.Builder()
+                .setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(
+                            android.media.AudioAttributes.USAGE_GAME
+                        )
+                        .setContentType(
+                            android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION
+                        )
+                        .build()
+                )
+                .setAudioFormat(
+                    android.media.AudioFormat.Builder()
+                        .setSampleRate(ShellService.SR)
+                        .setChannelMask(
+                            android.media.AudioFormat.CHANNEL_OUT_MONO
+                        )
+                        .setEncoding(
+                            android.media.AudioFormat.ENCODING_PCM_16BIT
+                        )
+                        .build()
+                )
+                .setTransferMode(
+                    android.media.AudioTrack.MODE_STATIC
+                )
+                .setBufferSizeInBytes(
+                    maxOf(pcm.size * 2, 4096)
+                )
                 .build()
-            t.write(pcm, 0, pcm.size)
-            t.setVolume(vol)
-            t.play()
-            val entry = sound.id to t
-            synchronized(monitors) { monitors += entry }
-            val ms = pcm.size * 1000L / ShellService.SR
-            main.postDelayed({ if (synchronized(monitors) { monitors.remove(entry) }) runCatching { t.release() } }, ms + 500)
-        }.onFailure { Log.w(TAG, "monitor playback failed", it) }
-    }
 
-    /** Stop local "in your ear" playback: all, or only [id]. Immediate (pause + flush, then release). */
-    private fun stopMonitors(id: String? = null) {
-        val l = synchronized(monitors) {
-            val pick = monitors.filter { id == null || it.first == id }
-            monitors.removeAll(pick.toSet()); pick
+            track.write(pcm, 0, pcm.size)
+            track.setVolume(volume)
+            track.play()
+
+            val entry = sound.id to track
+
+            synchronized(monitors) {
+                monitors.add(entry)
+            }
+
+            val duration =
+                pcm.size * 1000L / ShellService.SR
+
+            main.postDelayed({
+                if (
+                    synchronized(monitors) {
+                        monitors.remove(entry)
+                    }
+                ) {
+                    runCatching { track.release() }
+                }
+            }, duration + 500)
+
+        }.onFailure {
+            Log.w(TAG, "Monitor playback failed", it)
         }
-        l.forEach { (_, t) -> runCatching { t.pause(); t.flush(); t.stop() }; runCatching { t.release() } }
     }
 
-    /** Stop one meme (tap a playing meme again) */
+    private fun stopMonitors(id: String? = null) {
+        val selected = synchronized(monitors) {
+            val picked = monitors.filter {
+                id == null || it.first == id
+            }
+
+            monitors.removeAll(picked.toSet())
+            picked
+        }
+
+        selected.forEach { (_, track) ->
+            runCatching {
+                track.pause()
+                track.flush()
+                track.stop()
+                track.release()
+            }
+        }
+    }
+
     fun stopSound(id: String) {
         stopMonitors(id)
-        io.execute { runCatching { if (binder != null) call(ShellService.TX_STOP_ID, { it.writeString(id) }) { it.readInt() } }
-            .onFailure { Log.w(TAG, "stopSound failed", it) } }
+
+        io.execute {
+            runCatching {
+                if (binder != null) {
+                    call(
+                        ShellService.TX_STOP_ID,
+                        { it.writeString(id) },
+                        { it.readInt() }
+                    )
+                }
+            }.onFailure {
+                Log.w(TAG, "Stop sound failed", it)
+            }
+        }
     }
 
     fun stopSounds() {
         stopMonitors()
-        io.execute { runCatching { if (binder != null) call(ShellService.TX_STOP_SOUNDS, {}) { it.readInt() } } }
+
+        io.execute {
+            runCatching {
+                if (binder != null) {
+                    call(
+                        ShellService.TX_STOP_SOUNDS,
+                        {},
+                        { it.readInt() }
+                    )
+                }
+            }
+        }
     }
 
-    /** Status map from the shell service, or null if not connected. Call on a background thread. */
-    fun statusBlocking(): Map<String, String>? = runCatching {
-        if (binder?.pingBinder() != true) return null
-        val s = call(ShellService.TX_STATUS, {}) { it.readString() } ?: return null
-        s.lines().mapNotNull { l -> l.indexOf('=').takeIf { it > 0 }?.let { l.substring(0, it) to l.substring(it + 1) } }.toMap()
-    }.getOrNull()
+    fun statusBlocking(): Map<String, String>? =
+        runCatching {
+
+            if (binder?.pingBinder() != true) {
+                return null
+            }
+
+            val status = call(
+                ShellService.TX_STATUS,
+                {},
+                { it.readString() }
+            ) ?: return null
+
+            status.lines().mapNotNull { line ->
+                val index = line.indexOf('=')
+
+                if (index <= 0) null
+                else line.substring(0, index) to
+                    line.substring(index + 1)
+            }.toMap()
+
+        }.getOrNull()
 }
