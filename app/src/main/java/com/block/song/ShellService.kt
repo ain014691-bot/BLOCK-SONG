@@ -43,7 +43,6 @@ class ShellService @Keep constructor(
     }
 
     private val worker = Executors.newCachedThreadPool()
-
     private val sounds = ConcurrentHashMap<String, ByteArray>()
     private val tracks = ConcurrentHashMap<String, AudioTrack>()
 
@@ -95,9 +94,9 @@ class ShellService @Keep constructor(
         meme: Float,
         echo: Boolean
     ): String? {
-        return try {
-            cleanup()
+        cleanup()
 
+        return try {
             targetUid = uid
             micGain = mic.coerceIn(0f, 2f)
             memeGain = meme.coerceIn(0f, 2f)
@@ -119,19 +118,28 @@ class ShellService @Keep constructor(
                         MediaRecorder.AudioSource.DEFAULT
                     )
                 )
+            ) ?: throw IllegalStateException(
+                "deployMic mengembalikan null"
             )
+
+            val testTrack = handle.createManualTrack()
+                ?: throw IllegalStateException(
+                    "createManualTrack mengembalikan null"
+                )
+
+            testTrack.release()
 
             engine = audioEngine
             micHandle = handle
             running = true
 
-            Log.i(TAG, "Virtual microphone deployed")
+            Log.i(TAG, "ENGINE AND MANUAL TRACK READY")
             null
 
         } catch (e: Exception) {
             cleanup()
             Log.e(TAG, "START FAILED", e)
-            "Virtual Mic gagal: ${e.message}"
+            "START FAILED: ${e.message}"
         }
     }
 
@@ -154,16 +162,16 @@ class ShellService @Keep constructor(
 
         if (end > totalBytes) return false
 
-        val data = sounds.computeIfAbsent(id) {
+        val audio = sounds.computeIfAbsent(id) {
             ByteArray(totalBytes.toInt())
         }
 
-        if (data.size.toLong() != totalBytes) return false
+        if (audio.size.toLong() != totalBytes) return false
 
         System.arraycopy(
             chunk,
             0,
-            data,
+            audio,
             start.toInt(),
             chunk.size
         )
@@ -172,25 +180,12 @@ class ShellService @Keep constructor(
     }
 
     private fun playPcm(id: String): Int {
-        if (!running) {
-            Log.e(TAG, "PLAY ERROR: Engine not running")
-            return -1
-        }
+        if (!running) return -1
 
-        val handle = micHandle ?: run {
-            Log.e(TAG, "PLAY ERROR: Mic handle null")
-            return -2
-        }
+        val handle = micHandle ?: return -2
+        val bytes = sounds[id] ?: return -3
 
-        val bytes = sounds[id] ?: run {
-            Log.e(TAG, "PLAY ERROR: PCM not found")
-            return -3
-        }
-
-        if (bytes.isEmpty() || bytes.size % 2 != 0) {
-            Log.e(TAG, "PLAY ERROR: Invalid PCM")
-            return -4
-        }
+        if (bytes.isEmpty() || bytes.size % 2 != 0) return -4
 
         stopTrack(id)
 
@@ -235,10 +230,7 @@ class ShellService @Keep constructor(
                         offset += written
                     }
 
-                    Log.i(
-                        TAG,
-                        "PCM SENT: $id bytes=$offset"
-                    )
+                    Log.i(TAG, "PCM SENT: $id bytes=$offset")
 
                 } catch (e: Exception) {
                     Log.e(TAG, "PCM WRITE ERROR", e)
@@ -258,7 +250,6 @@ class ShellService @Keep constructor(
         } catch (e: Exception) {
             tracks.remove(id)
             runCatching { track.release() }
-
             Log.e(TAG, "PLAY ERROR", e)
             -6
         }
@@ -295,7 +286,6 @@ class ShellService @Keep constructor(
         reply: Parcel?,
         flags: Int
     ): Boolean {
-
         if (code == TX_DESTROY) {
             cleanup()
             worker.shutdownNow()
@@ -304,20 +294,13 @@ class ShellService @Keep constructor(
 
         return try {
             when (code) {
-
                 TX_START -> {
                     val uid = data.readInt()
                     val mic = data.readFloat()
                     val meme = data.readFloat()
                     val echo = data.readInt() != 0
 
-                    val error = startEngine(
-                        uid,
-                        mic,
-                        meme,
-                        echo
-                    )
-
+                    val error = startEngine(uid, mic, meme, echo)
                     reply?.writeString(error ?: "")
                     true
                 }
@@ -331,7 +314,6 @@ class ShellService @Keep constructor(
                 TX_HAS -> {
                     val id = data.readString() ?: ""
                     val samples = data.readInt()
-
                     val existing = sounds[id]
 
                     val result = if (
@@ -370,14 +352,12 @@ class ShellService @Keep constructor(
                 TX_STOP_ID -> {
                     val id = data.readString() ?: ""
                     stopTrack(id)
-
                     reply?.writeInt(1)
                     true
                 }
 
                 TX_STOP_SOUNDS -> {
                     stopAllTracks()
-
                     reply?.writeInt(1)
                     true
                 }
@@ -385,9 +365,7 @@ class ShellService @Keep constructor(
                 TX_GAINS -> {
                     val mic = data.readFloat()
                     val meme = data.readFloat()
-
                     setGains(mic, meme)
-
                     reply?.writeInt(1)
                     true
                 }
@@ -397,12 +375,7 @@ class ShellService @Keep constructor(
                     true
                 }
 
-                else -> super.onTransact(
-                    code,
-                    data,
-                    reply,
-                    flags
-                )
+                else -> super.onTransact(code, data, reply, flags)
             }
         } catch (e: Exception) {
             Log.e(TAG, "TRANSACTION FAILED: $code", e)
