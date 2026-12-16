@@ -3,15 +3,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <application
         android:allowBackup="true"
-        android:label="BLOCK SONG"
+        android:label="BLOCK SONG BY JULAK"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
 
+        <!-- Main application -->
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -23,5 +25,12 @@
 
         </activity>
 
+        <!-- Shizuku User Service -->
+        <service
+            android:name=".ShellService"
+            android:exported="true"
+            android:process=":shell" />
+
     </application>
+
 </manifest>
