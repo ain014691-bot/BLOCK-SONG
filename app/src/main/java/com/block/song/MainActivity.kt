@@ -5,14 +5,15 @@ import android.app.Activity
 import android.os.Bundle
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.media.AudioAttributes
-import android.media.AudioFormat
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.provider.OpenableColumns
 import android.view.Gravity
 import android.widget.*
 import rikka.shizuku.Shizuku
@@ -27,12 +28,14 @@ class MainActivity : Activity() {
         private const val REQUEST_SHIZUKU = 1001
         private const val PICK_SONG = 100
         private const val PICK_MEME = 200
-        private const val BG = 0xFF09090D.toInt()
-        private const val CARD = 0xFF15151C.toInt()
-        private const val PURPLE = 0xFFAA42F5.toInt()
-        private const val WHITE = 0xFFF5F2FA.toInt()
+
+        private const val BG = 0xFF050507.toInt()
+        private const val CARD = 0xFF14121A.toInt()
+        private const val PURPLE = 0xFFB52BFF.toInt()
+        private const val WHITE = 0xFFF7F2FF.toInt()
         private const val MUTED = 0xFFAAA6B5.toInt()
-        private const val BUTTON = 0xFF292932.toInt()
+        private const val GREEN = 0xFF39FF59.toInt()
+        private const val RED = 0xFFFF5555.toInt()
     }
 
     private var player: MediaPlayer? = null
@@ -40,14 +43,25 @@ class MainActivity : Activity() {
 
     private var vMicHandle: VMicHandle? = null
     private var audioPatch: AudioPatch? = null
+
     private var micEnabled = false
+    private var gameEnabled = false
+    private var musicEnabled = true
+
+    private var repeatEnabled = false
+    private var shuffleEnabled = false
 
     private val songs = mutableListOf<Uri>()
     private val songNames = mutableListOf<String>()
+
     private val memes = mutableListOf<Uri>()
     private val memeNames = mutableListOf<String>()
 
+    private val favorites = mutableSetOf<Int>()
+
     private var currentIndex = 0
+    private var currentTab = 0
+
     private var musicVolume = 0.8f
     private var memeVolume = 1f
 
@@ -57,33 +71,49 @@ class MainActivity : Activity() {
     private lateinit var playlist: LinearLayout
     private lateinit var memeList: LinearLayout
     private lateinit var playPauseButton: Button
-    private lateinit var gameButton: Button
+
+    private lateinit var gameSwitch: Switch
+    private lateinit var micSwitch: Switch
+    private lateinit var musicSwitch: Switch
 
     private val permissionListener =
-        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
-            if (requestCode == REQUEST_SHIZUKU) runOnUiThread {
-                updateShizukuStatus()
-                Toast.makeText(
-                    this,
-                    if (grantResult == PackageManager.PERMISSION_GRANTED)
-                        "Izin Shizuku diberikan"
-                    else "Izin Shizuku ditolak",
-                    Toast.LENGTH_SHORT
-                ).show()
+        Shizuku.OnRequestPermissionResultListener {
+                requestCode, grantResult ->
+
+            if (requestCode == REQUEST_SHIZUKU) {
+                runOnUiThread {
+                    updateShizukuStatus()
+
+                    Toast.makeText(
+                        this,
+                        if (grantResult ==
+                            PackageManager.PERMISSION_GRANTED)
+                            "Izin Shizuku diberikan"
+                        else "Izin Shizuku ditolak",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             }
         }
 
-    private fun dp(v: Int) =
-        (v * resources.displayMetrics.density).toInt()
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         window.statusBarColor = BG
         window.navigationBarColor = BG
-        window.decorView.systemUiVisibility = 0
 
-        Shizuku.addRequestPermissionResultListener(permissionListener)
+        Shizuku.addRequestPermissionResultListener(
+            permissionListener
+        )
+
+        buildInterface()
+        updateShizukuStatus()
+    }
+
+    private fun buildInterface() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -97,173 +127,529 @@ class MainActivity : Activity() {
 
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(30), dp(14), dp(12))
+            setPadding(dp(14), dp(18), dp(14), dp(18))
         }
+
+        scroll.addView(content)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        buildHeader()
+        buildModePanel()
+        buildTabs()
+        buildVolumePanel()
+        buildPlaylist()
+        buildSoundboard()
+        buildPlayerControls()
+
+        setContentView(root)
+    }
+
+    // HEADER
+
+    private fun buildHeader() {
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(0, dp(5), 0, dp(10))
+            setPadding(0, dp(10), 0, dp(16))
         }
 
         header.addView(
-            makeText("BLOCK SONG", 27f, WHITE, true).apply {
+            makeText(
+                "♫  BLOCK SONG  ♫",
+                25f,
+                WHITE,
+                true
+            ).apply {
+                gravity = Gravity.CENTER
+                letterSpacing = 0.05f
+            }
+        )
+
+        header.addView(
+            makeText("BY JULAK", 14f, PURPLE, true).apply {
                 gravity = Gravity.CENTER
             }
         )
 
         header.addView(
-            makeText("BY JULAK", 11f, PURPLE, true).apply {
+            makeText(
+                "MUSIC PLAYER  •  MEME SOUNDBOARD",
+                10f,
+                MUTED
+            ).apply {
                 gravity = Gravity.CENTER
-                letterSpacing = 0.18f
             }
-        )
-
-        header.addView(
-            makeText("Music Player  •  Meme Soundboard", 12f, MUTED)
-                .apply { gravity = Gravity.CENTER }
         )
 
         content.addView(header)
+    }
 
-        content.addView(
-            android.view.View(this).apply {
-                setBackgroundColor(0xFF382448.toInt())
-            },
-            LinearLayout.LayoutParams(-1, dp(1)).apply {
-                bottomMargin = dp(10)
+    // THREE MODE PANEL
+
+    private fun buildModePanel() {
+
+        val card = makeGlowCard()
+
+        card.addView(
+            makeText(
+                "SYSTEM CONTROL",
+                12f,
+                PURPLE,
+                true
+            ).apply {
+                gravity = Gravity.CENTER
             }
         )
 
-        // SHIZUKU
-        val shizukuCard = makeSection("SHIZUKU CONTROL")
-        shizukuStatus = makeText("Memeriksa Shizuku...", 12f)
-        shizukuCard.addView(shizukuStatus)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
 
-        val shizukuRow = horizontalRow()
-        shizukuCard.addView(shizukuRow)
+        gameSwitch = createModeSwitch(
+            row,
+            "🎮",
+            "GAME",
+            "Koneksi Game",
+            false
+        ) { enabled ->
+            gameEnabled = enabled
 
-        addButton(shizukuRow, "Periksa", weight = 1f) {
+            if (enabled) {
+                Toast.makeText(
+                    this,
+                    "GAME mode dipilih",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        addVerticalDivider(row)
+
+        micSwitch = createModeSwitch(
+            row,
+            "🎙",
+            "MIC",
+            "Mikrofon",
+            false
+        ) { enabled ->
+            if (enabled) {
+                startVirtualMic()
+            } else {
+                stopVirtualMic()
+            }
+        }
+
+        addVerticalDivider(row)
+
+        musicSwitch = createModeSwitch(
+            row,
+            "♫",
+            "MUSIK",
+            "Musik & Soundboard",
+            true
+        ) { enabled ->
+            musicEnabled = enabled
+
+            if (!enabled) {
+                stopMusic()
+                stopMeme()
+            }
+        }
+
+        card.addView(
+            row,
+            LinearLayout.LayoutParams(-1, -2)
+        )
+
+        content.addView(
+            card,
+            sectionParams()
+        )
+
+        shizukuStatus = makeText(
+            "Memeriksa Shizuku...",
+            11f,
+            MUTED
+        )
+
+        content.addView(shizukuStatus)
+
+        val permissionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+
+        addButton(
+            permissionRow,
+            "Periksa Shizuku",
+            1f
+        ) {
             updateShizukuStatus()
         }
 
-        addButton(shizukuRow, "Minta Izin", weight = 1f) {
+        addButton(
+            permissionRow,
+            "Minta Izin",
+            1f
+        ) {
             requestShizukuPermission()
         }
 
-        // VIRTUAL MIC
-        val gameCard = makeSection("KONEKSI GAME")
+        content.addView(permissionRow)
+    }
 
-        gameCard.addView(
-            makeText("VirtuMic Virtual Microphone", 12f, MUTED)
+    private fun createModeSwitch(
+        parent: LinearLayout,
+        icon: String,
+        title: String,
+        subtitle: String,
+        initial: Boolean,
+        action: (Boolean) -> Unit
+    ): Switch {
+
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(2), dp(7), dp(2), dp(7))
+        }
+
+        column.addView(
+            makeText(
+                "$icon $title",
+                13f,
+                WHITE,
+                true
+            ).apply {
+                gravity = Gravity.CENTER
+            }
         )
 
-        gameButton = makeButton("MIC OFF", true) {
-            if (micEnabled) {
-                stopVirtualMic()
-            } else {
-                startVirtualMic()
+        column.addView(
+            makeText(
+                subtitle,
+                9f,
+                MUTED
+            ).apply {
+                gravity = Gravity.CENTER
+            }
+        )
+
+        val status = makeText(
+            if (initial) "ON" else "OFF",
+            12f,
+            if (initial) GREEN else MUTED,
+            true
+        ).apply {
+            gravity = Gravity.CENTER
+        }
+
+        val toggle = Switch(this).apply {
+            isChecked = initial
+
+            thumbTintList = ColorStateList.valueOf(WHITE)
+
+            trackTintList = ColorStateList.valueOf(
+                if (initial) PURPLE else 0xFF55505D.toInt()
+            )
+
+            setOnCheckedChangeListener { _, checked ->
+
+                status.text = if (checked) "ON" else "OFF"
+
+                status.setTextColor(
+                    if (checked) GREEN else MUTED
+                )
+
+                trackTintList = ColorStateList.valueOf(
+                    if (checked) PURPLE
+                    else 0xFF55505D.toInt()
+                )
+
+                action(checked)
             }
         }
 
-        gameCard.addView(gameButton, fullWidthParams(dp(40)))
+        column.addView(toggle)
+        column.addView(status)
 
-        // MUSIC
-        val musicCard = makeSection("MUSIC PLAYLIST")
+        parent.addView(
+            column,
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
 
-        musicStatus = makeText("Pemutar musik siap", 12f, MUTED)
-        musicCard.addView(musicStatus)
+        return toggle
+    }
 
-        val musicRow = horizontalRow()
-        musicCard.addView(musicRow)
+    private fun addVerticalDivider(parent: LinearLayout) {
+        parent.addView(
+            android.view.View(this).apply {
+                setBackgroundColor(0xFF66516F.toInt())
+            },
+            LinearLayout.LayoutParams(dp(1), dp(65))
+        )
+    }
 
-        addButton(musicRow, "+ Lagu", weight = 1.1f) {
+    // TABS
+
+    private fun buildTabs() {
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+
+        addButton(row, "♫ Playlist Musik", 1f, true) {
+            showTab(0)
+        }
+
+        addButton(row, "≋ Soundboard", 1f) {
+            showTab(1)
+        }
+
+        content.addView(row)
+        showTab(0)
+    }
+
+    private fun showTab(tab: Int) {
+        currentTab = tab
+
+        if (::playlist.isInitialized) {
+            playlist.visibility =
+                if (tab == 0) android.view.View.VISIBLE
+                else android.view.View.GONE
+        }
+
+        if (::memeList.isInitialized) {
+            memeList.visibility =
+                if (tab == 1) android.view.View.VISIBLE
+                else android.view.View.GONE
+        }
+    }
+
+    // VOLUME
+
+    private fun buildVolumePanel() {
+
+        val card = makeCard()
+
+        addVolume(
+            card,
+            "🔊 Volume Musik",
+            80
+        ) {
+            musicVolume = it / 100f
+            player?.setVolume(musicVolume, musicVolume)
+        }
+
+        addVolume(
+            card,
+            "Volume Meme",
+            100
+        ) {
+            memeVolume = it / 100f
+            memePlayer?.setVolume(memeVolume, memeVolume)
+        }
+
+        content.addView(card, sectionParams())
+    }
+
+    // PLAYLIST
+
+    private fun buildPlaylist() {
+
+        val card = makeCard()
+
+        card.addView(
+            makeText("MUSIC PLAYLIST", 14f, PURPLE, true)
+        )
+
+        musicStatus = makeText(
+            "Pemutar musik siap",
+            11f,
+            MUTED
+        )
+
+        card.addView(musicStatus)
+
+        val addRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+
+        addButton(addRow, "+ Tambah Lagu", 1f) {
             chooseAudio(PICK_SONG)
         }
 
-        playPauseButton = addButton(
-            musicRow,
-            "▶ Putar",
-            primary = true,
-            weight = 1f
-        ) {
-            toggleMusic()
+        addButton(addRow, "Hapus", 0.8f) {
+            deleteCurrentSong()
         }
 
-        addButton(musicRow, "■ Stop", weight = 0.85f) {
-            stopMusic()
-        }
+        card.addView(addRow)
 
         playlist = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
 
-        musicCard.addView(playlist)
+        card.addView(playlist)
 
-        addVolume(musicCard, "Volume Musik", 80) {
-            musicVolume = it / 100f
-            player?.setVolume(musicVolume, musicVolume)
-        }
+        content.addView(card, sectionParams())
+    }
 
-        // MEME
-        val memeCard = makeSection("MEME SOUNDBOARD")
+    // SOUNDBOARD
 
-        memeCard.addView(
-            makeText("Pilih suara untuk memutarnya.", 12f, MUTED)
+    private fun buildSoundboard() {
+
+        val card = makeCard()
+
+        card.addView(
+            makeText("MEME SOUNDBOARD", 14f, PURPLE, true)
         )
 
-        val memeRow = horizontalRow()
-        memeCard.addView(memeRow)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
 
-        addButton(memeRow, "+ Tambah Meme / Sound", weight = 1.3f) {
+        addButton(row, "+ Tambah Meme", 1f) {
             chooseAudio(PICK_MEME)
         }
 
-        addButton(memeRow, "■ Stop Meme", weight = 0.9f) {
+        addButton(row, "Stop Meme", 1f) {
             stopMeme()
         }
 
+        card.addView(row)
+
         memeList = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            visibility = android.view.View.GONE
         }
 
-        memeCard.addView(memeList)
+        card.addView(memeList)
 
-        addVolume(memeCard, "Volume Meme", 100) {
-            memeVolume = it / 100f
-            memePlayer?.setVolume(memeVolume, memeVolume)
-        }
-
-        content.addView(
-            makeText("BLOCK SONG  •  BY JULAK", 10f, MUTED).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(7), 0, dp(5))
-            }
-        )
-
-        scroll.addView(content)
-        root.addView(scroll, fullWidthParams(-1))
-        setContentView(root)
-
-        updateShizukuStatus()
+        content.addView(card, sectionParams())
     }
 
-    // VIRTUMIC
-    private fun startVirtualMic() {
-        try {
-            if (vMicHandle != null) {
-                Toast.makeText(
-                    this,
-                    "Virtual Mic sudah dibuat",
-                    Toast.LENGTH_SHORT
-                ).show()
-                return
-            }
+    // PLAYER CONTROLS
 
-            val format = AudioFormat.Builder()
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+    private fun buildPlayerControls() {
+
+        val card = makeGlowCard()
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+
+        addButton(row, "Tambah", 1f) {
+            chooseAudio(PICK_SONG)
+        }
+
+        addButton(row, "Hapus", 0.8f) {
+            deleteCurrentSong()
+        }
+
+        addButton(row, "◀", 0.8f) {
+            previousSong()
+        }
+
+        playPauseButton = addButton(
+            row,
+            "▶",
+            1f,
+            true
+        ) {
+            toggleMusic()
+        }
+
+        addButton(row, "▶|", 0.8f) {
+            nextSong()
+        }
+
+        addButton(row, "↻", 0.8f) {
+            repeatEnabled = !repeatEnabled
+
+            Toast.makeText(
+                this,
+                if (repeatEnabled) "Ulang aktif" else "Ulang mati",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        addButton(row, "⤨", 0.8f) {
+            shuffleEnabled = !shuffleEnabled
+
+            Toast.makeText(
+                this,
+                if (shuffleEnabled) "Acak aktif" else "Acak mati",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        card.addView(row)
+        content.addView(card, sectionParams())
+    }
+
+    // VOLUME SLIDER
+
+    private fun addVolume(
+        parent: LinearLayout,
+        label: String,
+        initial: Int,
+        onChange: (Int) -> Unit
+    ) {
+
+        parent.addView(makeText(label, 11f, MUTED))
+
+        val seek = SeekBar(this).apply {
+            max = 100
+            progress = initial
+
+            progressTintList = ColorStateList.valueOf(PURPLE)
+            thumbTintList = ColorStateList.valueOf(WHITE)
+
+            setOnSeekBarChangeListener(
+                object : SeekBar.OnSeekBarChangeListener {
+
+                    override fun onProgressChanged(
+                        seekBar: SeekBar?,
+                        progress: Int,
+                        fromUser: Boolean
+                    ) {
+                        onChange(progress)
+                    }
+
+                    override fun onStartTrackingTouch(
+                        seekBar: SeekBar?
+                    ) {}
+
+                    override fun onStopTrackingTouch(
+                        seekBar: SeekBar?
+                    ) {}
+                }
+            )
+        }
+
+        parent.addView(
+            seek,
+            LinearLayout.LayoutParams(-1, dp(35))
+        )
+    }
+
+    // VIRTUAL MIC
+
+    private fun startVirtualMic() {
+
+        try {
+
+            if (vMicHandle != null) return
+
+            val format = android.media.AudioFormat.Builder()
+                .setEncoding(
+                    android.media.AudioFormat.ENCODING_PCM_16BIT
+                )
                 .setSampleRate(48000)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .setChannelMask(
+                    android.media.AudioFormat.CHANNEL_OUT_MONO
+                )
                 .build()
 
             val engine = VMicEngine(this)
@@ -280,7 +666,7 @@ class MainActivity : Activity() {
 
             vMicHandle = handle
 
-            val patch = handle.sourceApp(
+            audioPatch = handle.sourceApp(
                 uid = applicationInfo.uid,
                 presets = intArrayOf(
                     MediaRecorder.AudioSource.MIC
@@ -288,216 +674,49 @@ class MainActivity : Activity() {
                 start = true
             )
 
-            audioPatch = patch
             micEnabled = true
-            gameButton.text = "MIC ON"
 
             Toast.makeText(
                 this,
-                "Permintaan Virtual Mic berhasil dijalankan",
-                Toast.LENGTH_LONG
+                "Permintaan Virtual Mic dijalankan",
+                Toast.LENGTH_SHORT
             ).show()
 
         } catch (e: Exception) {
+
             stopVirtualMic()
+
+            if (::micSwitch.isInitialized) {
+                micSwitch.isChecked = false
+            }
 
             Toast.makeText(
                 this,
-                "Virtual Mic gagal: ${e.message}",
+                "MIC gagal: ${e.message}",
                 Toast.LENGTH_LONG
             ).show()
         }
     }
 
     private fun stopVirtualMic() {
+
         try {
             audioPatch?.close()
             audioPatch = null
 
             vMicHandle?.close()
             vMicHandle = null
+
         } catch (_: Exception) {
         }
 
         micEnabled = false
-
-        if (::gameButton.isInitialized) {
-            gameButton.text = "MIC OFF"
-        }
     }
 
-    private fun makeText(
-        value: String,
-        size: Float = 13f,
-        color: Int = WHITE,
-        bold: Boolean = false
-    ) = TextView(this).apply {
-        text = value
-        textSize = size
-        setTextColor(color)
-        if (bold) setTypeface(null, Typeface.BOLD)
-        setPadding(0, dp(3), 0, dp(3))
-    }
-
-    private fun rounded(color: Int, radius: Int) =
-        GradientDrawable().apply {
-            setColor(color)
-            cornerRadius = dp(radius).toFloat()
-        }
-
-    private fun makeButton(
-        value: String,
-        primary: Boolean = false,
-        action: () -> Unit
-    ) = Button(this).apply {
-        text = value
-        textSize = 12f
-        isAllCaps = false
-        minHeight = dp(38)
-        minimumHeight = dp(38)
-        setPadding(dp(4), 0, dp(4), 0)
-        setTextColor(if (primary) Color.BLACK else WHITE)
-        background = rounded(if (primary) PURPLE else BUTTON, 14)
-        elevation = 0f
-        setOnClickListener { action() }
-    }
-
-    private fun horizontalRow() =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-    private fun addButton(
-        parent: LinearLayout,
-        value: String,
-        primary: Boolean = false,
-        weight: Float = 1f,
-        action: () -> Unit
-    ): Button {
-        val b = makeButton(value, primary, action)
-
-        parent.addView(
-            b,
-            LinearLayout.LayoutParams(0, dp(40), weight).apply {
-                marginEnd = dp(5)
-                topMargin = dp(3)
-                bottomMargin = dp(5)
-            }
-        )
-
-        return b
-    }
-
-    private fun makeSection(title: String): LinearLayout {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(9), dp(12), dp(10))
-            background = rounded(CARD, 18)
-        }
-
-        card.addView(makeText(title, 14f, PURPLE, true))
-
-        content.addView(
-            card,
-            LinearLayout.LayoutParams(-1, -2).apply {
-                bottomMargin = dp(9)
-            }
-        )
-
-        return card
-    }
-
-    private fun fullWidthParams(height: Int) =
-        LinearLayout.LayoutParams(-1, height)
-
-    private fun addVolume(
-        parent: LinearLayout,
-        label: String,
-        initial: Int,
-        onChange: (Int) -> Unit
-    ) {
-        val row = horizontalRow()
-
-        row.addView(
-            makeText(label, 12f, MUTED),
-            LinearLayout.LayoutParams(0, -2, 1f)
-        )
-
-        val valueText = makeText("$initial%", 11f, WHITE)
-        row.addView(valueText)
-        parent.addView(row)
-
-        val seek = SeekBar(this).apply {
-            max = 100
-            progress = initial
-
-            progressTintList =
-                android.content.res.ColorStateList.valueOf(PURPLE)
-
-            thumbTintList =
-                android.content.res.ColorStateList.valueOf(PURPLE)
-
-            setOnSeekBarChangeListener(
-                object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(
-                        seekBar: SeekBar?,
-                        progress: Int,
-                        fromUser: Boolean
-                    ) {
-                        valueText.text = "$progress%"
-                        onChange(progress)
-                    }
-
-                    override fun onStartTrackingTouch(
-                        seekBar: SeekBar?
-                    ) {}
-
-                    override fun onStopTrackingTouch(
-                        seekBar: SeekBar?
-                    ) {}
-                }
-            )
-        }
-
-        parent.addView(seek, LinearLayout.LayoutParams(-1, dp(32)))
-    }
-
-    private fun updatePlayPauseButton(playing: Boolean) {
-        if (::playPauseButton.isInitialized) {
-            playPauseButton.text =
-                if (playing) "Ⅱ Jeda" else "▶ Putar"
-        }
-    }
-
-    private fun toggleMusic() {
-        if (player?.isPlaying == true) {
-            player?.pause()
-            musicStatus.text = "Musik dijeda"
-            updatePlayPauseButton(false)
-            return
-        }
-
-        if (player == null) {
-            if (songs.isNotEmpty()) {
-                playSong(currentIndex)
-            } else {
-                musicStatus.text = "Tambahkan lagu terlebih dahulu"
-                Toast.makeText(this, "Belum ada lagu", Toast.LENGTH_SHORT).show()
-            }
-            return
-        }
-
-        try {
-            player?.start()
-            musicStatus.text = "Musik diputar"
-            updatePlayPauseButton(true)
-        } catch (_: Exception) {
-            musicStatus.text = "Gagal melanjutkan musik"
-        }
-    }
+    // SHIZUKU
 
     private fun updateShizukuStatus() {
+
         val alive = try {
             Shizuku.pingBinder()
         } catch (_: Exception) {
@@ -506,7 +725,7 @@ class MainActivity : Activity() {
 
         if (!alive) {
             shizukuStatus.text = "● SHIZUKU TERPUTUS"
-            shizukuStatus.setTextColor(0xFFFF7777.toInt())
+            shizukuStatus.setTextColor(RED)
             return
         }
 
@@ -518,52 +737,48 @@ class MainActivity : Activity() {
         }
 
         if (granted) {
-            shizukuStatus.text =
-                "● SHIZUKU TERHUBUNG - IZIN DIBERIKAN"
-            shizukuStatus.setTextColor(0xFF7DDB9A.toInt())
+            shizukuStatus.text = "● SHIZUKU AKTIF - IZIN DIBERIKAN"
+            shizukuStatus.setTextColor(GREEN)
         } else {
-            shizukuStatus.text =
-                "● SHIZUKU AKTIF - IZIN BELUM DIBERIKAN"
+            shizukuStatus.text = "● SHIZUKU AKTIF - IZIN DIPERLUKAN"
             shizukuStatus.setTextColor(0xFFFFC66D.toInt())
         }
     }
 
     private fun requestShizukuPermission() {
+
         try {
+
             if (!Shizuku.pingBinder()) {
                 Toast.makeText(
                     this,
                     "Jalankan Shizuku terlebih dahulu",
-                    Toast.LENGTH_LONG
+                    Toast.LENGTH_SHORT
                 ).show()
-                updateShizukuStatus()
                 return
             }
 
             if (Shizuku.checkSelfPermission() ==
                 PackageManager.PERMISSION_GRANTED
             ) {
-                Toast.makeText(
-                    this,
-                    "Izin Shizuku sudah aktif",
-                    Toast.LENGTH_SHORT
-                ).show()
+                updateShizukuStatus()
             } else {
                 Shizuku.requestPermission(REQUEST_SHIZUKU)
             }
 
-            updateShizukuStatus()
-
         } catch (e: Exception) {
             Toast.makeText(
                 this,
-                "Shizuku belum siap: ${e.message}",
+                "Shizuku error: ${e.message}",
                 Toast.LENGTH_LONG
             ).show()
         }
     }
 
+    // FILE PICKER
+
     private fun chooseAudio(requestCode: Int) {
+
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             type = "audio/*"
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -594,6 +809,7 @@ class MainActivity : Activity() {
         }
 
         for (uri in uris) {
+
             try {
                 contentResolver.takePersistableUriPermission(
                     uri,
@@ -622,6 +838,7 @@ class MainActivity : Activity() {
     }
 
     private fun getAudioName(uri: Uri): String {
+
         var name = "Audio"
 
         contentResolver.query(
@@ -631,9 +848,11 @@ class MainActivity : Activity() {
             null,
             null
         )?.use {
+
             if (it.moveToFirst()) {
+
                 val index = it.getColumnIndex(
-                    android.provider.OpenableColumns.DISPLAY_NAME
+                    OpenableColumns.DISPLAY_NAME
                 )
 
                 if (index >= 0) {
@@ -645,50 +864,170 @@ class MainActivity : Activity() {
         return name
     }
 
+    // PLAYLIST
+
     private fun refreshPlaylist() {
+
         playlist.removeAllViews()
 
         for (i in songNames.indices) {
-            val row = makeButton("${i + 1}. ${songNames[i]}") {
+
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(CARD, 12)
+                setPadding(dp(6), dp(3), dp(6), dp(3))
+            }
+
+            val play = makeButton("▶", true) {
                 playSong(i)
+            }
+
+            row.addView(
+                play,
+                LinearLayout.LayoutParams(dp(42), dp(42))
+            )
+
+            val name = makeText(
+                songNames[i],
+                12f,
+                WHITE,
+                true
+            )
+
+            row.addView(
+                name,
+                LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    marginStart = dp(8)
+                }
+            )
+
+            addSmallButton(
+                row,
+                if (favorites.contains(i)) "♥" else "♡"
+            ) {
+                if (!favorites.add(i)) favorites.remove(i)
+                refreshPlaylist()
+            }
+
+            addSmallButton(row, "⋮") {
+                currentIndex = i
+                showSongMenu(i)
             }
 
             playlist.addView(
                 row,
-                fullWidthParams(dp(34)).apply {
-                    topMargin = dp(3)
-                    bottomMargin = dp(3)
-                }
+                sectionParams()
             )
         }
     }
 
+    private fun showSongMenu(index: Int) {
+
+        val options = arrayOf(
+            "Putar lagu",
+            "Hapus lagu"
+        )
+
+        android.app.AlertDialog.Builder(this)
+            .setTitle(songNames[index])
+            .setItems(options) { _, which ->
+
+                when (which) {
+                    0 -> playSong(index)
+                    1 -> {
+                        songs.removeAt(index)
+                        songNames.removeAt(index)
+                        refreshPlaylist()
+                    }
+                }
+            }
+            .show()
+    }
+
     private fun refreshMemes() {
+
         memeList.removeAllViews()
 
         for (i in memeNames.indices) {
-            val row = makeButton("▶ ${memeNames[i]}") {
+
+            addButton(
+                memeList,
+                "▶  ${memeNames[i]}",
+                1f
+            ) {
                 playMeme(i)
             }
+        }
+    }
 
-            memeList.addView(
-                row,
-                fullWidthParams(dp(34)).apply {
-                    topMargin = dp(3)
-                    bottomMargin = dp(3)
-                }
-            )
+    private fun deleteCurrentSong() {
+
+        if (songs.isEmpty()) return
+
+        val index = currentIndex.coerceIn(0, songs.lastIndex)
+
+        stopMusic()
+
+        songs.removeAt(index)
+        songNames.removeAt(index)
+
+        currentIndex = 0
+
+        refreshPlaylist()
+    }
+
+    // MUSIC PLAYER
+
+    private fun toggleMusic() {
+
+        if (!musicEnabled) {
+            Toast.makeText(
+                this,
+                "Aktifkan mode MUSIK terlebih dahulu",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        if (player?.isPlaying == true) {
+            player?.pause()
+            updatePlayButton(false)
+            musicStatus.text = "Musik dijeda"
+            return
+        }
+
+        if (player == null) {
+
+            if (songs.isNotEmpty()) {
+                playSong(currentIndex)
+            } else {
+                musicStatus.text = "Tambahkan lagu terlebih dahulu"
+            }
+
+            return
+        }
+
+        try {
+            player?.start()
+            updatePlayButton(true)
+            musicStatus.text = "Musik diputar"
+        } catch (_: Exception) {
         }
     }
 
     private fun playSong(index: Int) {
+
+        if (!musicEnabled) return
         if (index !in songs.indices) return
 
         stopMusic()
         currentIndex = index
 
         try {
+
             player = MediaPlayer().apply {
+
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -698,23 +1037,36 @@ class MainActivity : Activity() {
                         .build()
                 )
 
-                setDataSource(this@MainActivity, songs[index])
+                setDataSource(
+                    this@MainActivity,
+                    songs[index]
+                )
+
                 setVolume(musicVolume, musicVolume)
 
                 setOnPreparedListener {
                     it.start()
-                    musicStatus.text = "Memutar: ${songNames[index]}"
-                    updatePlayPauseButton(true)
+
+                    musicStatus.text =
+                        "Memutar: ${songNames[index]}"
+
+                    updatePlayButton(true)
                 }
 
                 setOnCompletionListener {
-                    musicStatus.text = "Musik selesai"
-                    updatePlayPauseButton(false)
+
+                    updatePlayButton(false)
+
+                    if (repeatEnabled) {
+                        playSong(currentIndex)
+                    } else if (songs.isNotEmpty()) {
+                        nextSong()
+                    }
                 }
 
                 setOnErrorListener { _, _, _ ->
                     musicStatus.text = "Gagal memutar lagu"
-                    updatePlayPauseButton(false)
+                    updatePlayButton(false)
                     true
                 }
 
@@ -723,17 +1075,72 @@ class MainActivity : Activity() {
 
         } catch (e: Exception) {
             musicStatus.text = "Error: ${e.message}"
-            updatePlayPauseButton(false)
         }
     }
 
+    private fun nextSong() {
+
+        if (songs.isEmpty()) return
+
+        currentIndex = if (shuffleEnabled) {
+            songs.indices.random()
+        } else {
+            (currentIndex + 1) % songs.size
+        }
+
+        playSong(currentIndex)
+    }
+
+    private fun previousSong() {
+
+        if (songs.isEmpty()) return
+
+        currentIndex = if (currentIndex <= 0) {
+            songs.lastIndex
+        } else {
+            currentIndex - 1
+        }
+
+        playSong(currentIndex)
+    }
+
+    private fun updatePlayButton(playing: Boolean) {
+        if (::playPauseButton.isInitialized) {
+            playPauseButton.text =
+                if (playing) "Ⅱ" else "▶"
+        }
+    }
+
+    private fun stopMusic() {
+
+        try {
+            player?.stop()
+            player?.release()
+        } catch (_: Exception) {
+        }
+
+        player = null
+
+        if (::musicStatus.isInitialized) {
+            musicStatus.text = "Musik berhenti"
+        }
+
+        updatePlayButton(false)
+    }
+
+    // MEME PLAYER
+
     private fun playMeme(index: Int) {
+
+        if (!musicEnabled) return
         if (index !in memes.indices) return
 
         stopMeme()
 
         try {
+
             memePlayer = MediaPlayer().apply {
+
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(
@@ -745,7 +1152,11 @@ class MainActivity : Activity() {
                         .build()
                 )
 
-                setDataSource(this@MainActivity, memes[index])
+                setDataSource(
+                    this@MainActivity,
+                    memes[index]
+                )
+
                 setVolume(memeVolume, memeVolume)
 
                 setOnPreparedListener {
@@ -756,6 +1167,7 @@ class MainActivity : Activity() {
             }
 
         } catch (_: Exception) {
+
             Toast.makeText(
                 this,
                 "Gagal memutar meme",
@@ -764,19 +1176,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun stopMusic() {
-        try {
-            player?.stop()
-            player?.release()
-        } catch (_: Exception) {
-        }
-
-        player = null
-        updatePlayPauseButton(false)
-        musicStatus.text = "Musik berhenti"
-    }
-
     private fun stopMeme() {
+
         try {
             memePlayer?.stop()
             memePlayer?.release()
@@ -786,7 +1187,136 @@ class MainActivity : Activity() {
         memePlayer = null
     }
 
+    // UI HELPERS
+
+    private fun makeText(
+        value: String,
+        size: Float = 13f,
+        color: Int = WHITE,
+        bold: Boolean = false
+    ) = TextView(this).apply {
+
+        text = value
+        textSize = size
+        setTextColor(color)
+
+        if (bold) {
+            setTypeface(null, Typeface.BOLD)
+        }
+
+        setPadding(0, dp(3), 0, dp(3))
+    }
+
+    private fun rounded(
+        color: Int,
+        radius: Int
+    ) = GradientDrawable().apply {
+
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+        setStroke(dp(1), 0xFF50305F.toInt())
+    }
+
+    private fun makeCard() =
+        LinearLayout(this).apply {
+
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(11), dp(9), dp(11), dp(10))
+            background = rounded(CARD, 16)
+        }
+
+    private fun makeGlowCard() =
+        LinearLayout(this).apply {
+
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(9), dp(8), dp(9), dp(8))
+
+            background = GradientDrawable().apply {
+                setColor(0xFF100B16.toInt())
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(2), PURPLE)
+            }
+        }
+
+    private fun makeButton(
+        value: String,
+        primary: Boolean = false,
+        action: () -> Unit
+    ) = Button(this).apply {
+
+        text = value
+        textSize = 11f
+        isAllCaps = false
+
+        minHeight = dp(36)
+        minimumHeight = dp(36)
+
+        setPadding(dp(3), 0, dp(3), 0)
+
+        setTextColor(
+            if (primary) Color.BLACK else WHITE
+        )
+
+        background = rounded(
+            if (primary) PURPLE else 0xFF28232E.toInt(),
+            12
+        )
+
+        elevation = 0f
+
+        setOnClickListener {
+            action()
+        }
+    }
+
+    private fun addButton(
+        parent: LinearLayout,
+        value: String,
+        weight: Float = 1f,
+        primary: Boolean = false,
+        action: () -> Unit
+    ): Button {
+
+        val button = makeButton(
+            value,
+            primary,
+            action
+        )
+
+        parent.addView(
+            button,
+            LinearLayout.LayoutParams(0, dp(40), weight).apply {
+                marginStart = dp(3)
+                marginEnd = dp(3)
+                topMargin = dp(3)
+                bottomMargin = dp(3)
+            }
+        )
+
+        return button
+    }
+
+    private fun addSmallButton(
+        parent: LinearLayout,
+        value: String,
+        action: () -> Unit
+    ) {
+
+        val button = makeButton(value, false, action)
+
+        parent.addView(
+            button,
+            LinearLayout.LayoutParams(dp(39), dp(38))
+        )
+    }
+
+    private fun sectionParams() =
+        LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(10)
+        }
+
     override fun onDestroy() {
+
         stopVirtualMic()
 
         Shizuku.removeRequestPermissionResultListener(
