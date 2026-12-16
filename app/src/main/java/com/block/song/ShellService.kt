@@ -1,17 +1,15 @@
 
 package com.block.song
 
-import android.app.Service
-import android.content.Intent
 import android.os.Binder
 import android.os.IBinder
 import android.os.Parcel
-import android.util.Log
+import java.util.concurrent.ConcurrentHashMap
 
-class ShellService : Service() {
+class ShellService : Binder() {
 
     companion object {
-        const val SR = 48000
+        const val DESCRIPTOR = "com.block.song.ShellService"
 
         const val TX_START = IBinder.FIRST_CALL_TRANSACTION
         const val TX_STOP = IBinder.FIRST_CALL_TRANSACTION + 1
@@ -22,9 +20,10 @@ class ShellService : Service() {
         const val TX_GAINS = IBinder.FIRST_CALL_TRANSACTION + 6
         const val TX_STATUS = IBinder.FIRST_CALL_TRANSACTION + 7
         const val TX_STOP_ID = IBinder.FIRST_CALL_TRANSACTION + 8
-    }
 
-    private val sounds = HashMap<String, ByteArray>()
+        const val TX_DESTROY = 16777115
+        const val SR = 48000
+    }
 
     private var running = false
     private var targetUid = -1
@@ -32,177 +31,148 @@ class ShellService : Service() {
     private var memeGain = 1f
     private var echoCancel = false
 
-    private val lock = Any()
+    private val sounds =
+        ConcurrentHashMap<String, ByteArray>()
 
-    private val serviceBinder = object : Binder() {
+    init {
+        attachInterface(null, DESCRIPTOR)
+    }
 
-        override fun onTransact(
-            code: Int,
-            data: Parcel,
-            reply: Parcel?,
-            flags: Int
-        ): Boolean {
+    override fun onTransact(
+        code: Int,
+        data: Parcel,
+        reply: Parcel?,
+        flags: Int
+    ): Boolean {
 
-            if (code == INTERFACE_TRANSACTION) {
-                reply?.writeString("com.block.song.ShellService")
-                return true
+        if (code == INTERFACE_TRANSACTION) {
+            reply?.writeString(DESCRIPTOR)
+            return true
+        }
+
+        return when (code) {
+
+            TX_START -> {
+                data.enforceInterface(DESCRIPTOR)
+
+                targetUid = data.readInt()
+                micGain = data.readFloat().coerceIn(0f, 2f)
+                memeGain = data.readFloat().coerceIn(0f, 2f)
+                echoCancel = data.readInt() != 0
+
+                running = false
+
+                reply?.writeString(
+                    "Audio injection backend belum tersedia"
+                )
+                true
             }
 
-            try {
-                when (code) {
+            TX_STOP -> {
+                running = false
+                sounds.clear()
+                reply?.writeInt(1)
+                true
+            }
 
-                    TX_START -> {
-                        targetUid = data.readInt()
-                        micGain = data.readFloat().coerceIn(0f, 2f)
-                        memeGain = data.readFloat().coerceIn(0f, 2f)
-                        echoCancel = data.readInt() == 1
+            TX_HAS -> {
+                val id = data.readString() ?: ""
+                val samples = data.readInt()
 
-                        // Injection backend must be implemented separately.
-                        running = false
+                val bytes = sounds[id]
 
-                        reply?.writeNoException()
-                        reply?.writeString(
-                            "Audio injection backend belum tersedia"
-                        )
-                    }
+                reply?.writeInt(
+                    if (bytes != null && bytes.size == samples * 2) 1
+                    else 0
+                )
+                true
+            }
 
-                    TX_STOP -> {
-                        running = false
-                        synchronized(lock) {
-                            sounds.clear()
-                        }
+            TX_UPLOAD -> {
+                val id = data.readString() ?: ""
+                val offset = data.readInt()
+                val samples = data.readInt()
+                val chunk = data.createByteArray() ?: ByteArray(0)
 
-                        reply?.writeNoException()
-                        reply?.writeInt(1)
-                    }
+                val totalBytes = samples * 2
 
-                    TX_HAS -> {
-                        val id = data.readString().orEmpty()
-                        val samples = data.readInt().coerceAtLeast(0)
-
-                        val exists = synchronized(lock) {
-                            val bytes = sounds[id]
-                            bytes != null && bytes.size >= samples * 2L
-                        }
-
-                        reply?.writeNoException()
-                        reply?.writeInt(if (exists) 1 else 0)
-                    }
-
-                    TX_UPLOAD -> {
-                        val id = data.readString().orEmpty()
-                        val offset = data.readInt()
-                        val samples = data.readInt()
-                        val bytes = data.createByteArray() ?: ByteArray(0)
-
-                        require(id.isNotBlank())
-                        require(offset >= 0)
-                        require(samples in 1..10_000_000)
-
-                        val totalBytes = samples * 2
-                        val start = offset.toLong() * 2L
-
-                        require(start + bytes.size <= totalBytes)
-
-                        synchronized(lock) {
-                            val buffer = sounds.getOrPut(id) {
-                                ByteArray(totalBytes)
-                            }
-
-                            require(buffer.size == totalBytes)
-
-                            System.arraycopy(
-                                bytes,
-                                0,
-                                buffer,
-                                start.toInt(),
-                                bytes.size
-                            )
-                        }
-
-                        reply?.writeNoException()
-                        reply?.writeInt(1)
-                    }
-
-                    TX_PLAY -> {
-                        val id = data.readString().orEmpty()
-
-                        val available = synchronized(lock) {
-                            sounds.containsKey(id)
-                        }
-
-                        // No playback/injection backend yet.
-                        reply?.writeNoException()
-                        reply?.writeInt(0)
-                    }
-
-                    TX_STOP_SOUNDS -> {
-                        reply?.writeNoException()
-                        reply?.writeInt(1)
-                    }
-
-                    TX_GAINS -> {
-                        micGain = data.readFloat().coerceIn(0f, 2f)
-                        memeGain = data.readFloat().coerceIn(0f, 2f)
-
-                        reply?.writeNoException()
-                        reply?.writeInt(1)
-                    }
-
-                    TX_STATUS -> {
-                        val status = synchronized(lock) {
-                            "Running=$running\n" +
-                            "TargetUID=$targetUid\n" +
-                            "MicGain=$micGain\n" +
-                            "MemeGain=$memeGain\n" +
-                            "EchoCancel=$echoCancel\n" +
-                            "Sounds=${sounds.size}"
-                        }
-
-                        reply?.writeNoException()
-                        reply?.writeString(status)
-                    }
-
-                    TX_STOP_ID -> {
-                        val id = data.readString().orEmpty()
-
-                        synchronized(lock) {
-                            sounds.remove(id)
-                        }
-
-                        reply?.writeNoException()
-                        reply?.writeInt(1)
-                    }
-
-                    else -> return super.onTransact(
-                        code,
-                        data,
-                        reply,
-                        flags
-                    )
+                if (totalBytes <= 0 || totalBytes > 50 * 1024 * 1024 ||
+                    offset < 0 || offset + chunk.size > totalBytes
+                ) {
+                    reply?.writeInt(0)
+                    return true
                 }
 
-                return true
+                val buffer = sounds.getOrPut(id) {
+                    ByteArray(totalBytes)
+                }
 
-            } catch (e: Exception) {
-                Log.e("BLOCK_SONG", "Binder transaction failed", e)
-                reply?.writeException(e)
-                return true
+                if (buffer.size != totalBytes) {
+                    sounds.remove(id)
+                    reply?.writeInt(0)
+                    return true
+                }
+
+                System.arraycopy(
+                    chunk, 0, buffer, offset * 2, chunk.size
+                )
+
+                reply?.writeInt(1)
+                true
             }
+
+            TX_PLAY -> {
+                val id = data.readString() ?: ""
+                reply?.writeInt(
+                    if (running && sounds.containsKey(id)) 1 else 0
+                )
+                true
+            }
+
+            TX_STOP_SOUNDS -> {
+                sounds.clear()
+                reply?.writeInt(1)
+                true
+            }
+
+            TX_GAINS -> {
+                micGain = data.readFloat().coerceIn(0f, 2f)
+                memeGain = data.readFloat().coerceIn(0f, 2f)
+
+                reply?.writeInt(1)
+                true
+            }
+
+            TX_STATUS -> {
+                val status = buildString {
+                    appendLine("BLOCK SONG")
+                    appendLine("Running=$running")
+                    appendLine("TargetUID=$targetUid")
+                    appendLine("MicGain=$micGain")
+                    appendLine("MemeGain=$memeGain")
+                    appendLine("EchoCancel=$echoCancel")
+                    append("Sounds=${sounds.size}")
+                }
+
+                reply?.writeString(status)
+                true
+            }
+
+            TX_STOP_ID -> {
+                val id = data.readString() ?: ""
+                sounds.remove(id)
+                reply?.writeInt(1)
+                true
+            }
+
+            TX_DESTROY -> {
+                running = false
+                sounds.clear()
+                reply?.writeInt(1)
+                true
+            }
+
+            else -> super.onTransact(code, data, reply, flags)
         }
-    }
-
-    override fun onBind(intent: Intent?): IBinder {
-        return serviceBinder
-    }
-
-    override fun onDestroy() {
-        running = false
-
-        synchronized(lock) {
-            sounds.clear()
-        }
-
-        super.onDestroy()
     }
 }
