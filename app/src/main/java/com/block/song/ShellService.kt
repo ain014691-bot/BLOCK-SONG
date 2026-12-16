@@ -44,11 +44,8 @@ class ShellService @Keep constructor(
 
     private val worker = Executors.newCachedThreadPool()
 
-    private val sounds =
-        ConcurrentHashMap<String, ByteArray>()
-
-    private val tracks =
-        ConcurrentHashMap<String, AudioTrack>()
+    private val sounds = ConcurrentHashMap<String, ByteArray>()
+    private val tracks = ConcurrentHashMap<String, AudioTrack>()
 
     private var engine: VMicEngine? = null
     private var micHandle: VMicHandle? = null
@@ -69,7 +66,7 @@ class ShellService @Keep constructor(
     private var echoCancel = false
 
     init {
-        attachInterface(this, DESCRIPTOR)
+        attachInterface(null, DESCRIPTOR)
     }
 
     private fun stopTrack(id: String) {
@@ -91,7 +88,6 @@ class ShellService @Keep constructor(
 
     private fun cleanup() {
         running = false
-
         stopAllTracks()
         sounds.clear()
 
@@ -109,7 +105,6 @@ class ShellService @Keep constructor(
         meme: Float,
         echo: Boolean
     ): String? {
-
         return try {
             cleanup()
 
@@ -141,7 +136,6 @@ class ShellService @Keep constructor(
             running = true
 
             Log.i(TAG, "Virtual microphone deployed")
-
             null
 
         } catch (e: Exception) {
@@ -258,7 +252,6 @@ class ShellService @Keep constructor(
             TX_HAS -> {
                 val id = data.readString() ?: ""
                 val samples = data.readInt()
-
                 val bytes = sounds[id]
 
                 reply?.writeInt(
@@ -267,7 +260,6 @@ class ShellService @Keep constructor(
                         bytes.size == samples * 2
                     ) 1 else 0
                 )
-
                 true
             }
 
