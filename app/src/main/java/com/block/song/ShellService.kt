@@ -84,7 +84,9 @@ class ShellService @Keep constructor(
     }
 
     private fun stopAllTracks() {
-        tracks.keys.toList().forEach { stopTrack(it) }
+        tracks.keys.toList().forEach {
+            stopTrack(it)
+        }
     }
 
     private fun startEngine(
@@ -146,17 +148,17 @@ class ShellService @Keep constructor(
         if (chunk.size > MAX_CHUNK_SIZE) return false
         if (offset < 0) return false
 
-        val totalBytes = totalSamples * 2
+        val totalBytes = totalSamples.toLong() * 2
         val start = offset.toLong() * 2
         val end = start + chunk.size
 
         if (end > totalBytes) return false
 
         val data = sounds.computeIfAbsent(id) {
-            ByteArray(totalBytes)
+            ByteArray(totalBytes.toInt())
         }
 
-        if (data.size != totalBytes) return false
+        if (data.size.toLong() != totalBytes) return false
 
         System.arraycopy(
             chunk,
@@ -169,42 +171,47 @@ class ShellService @Keep constructor(
         return true
     }
 
-    private fun playPcm(id: String): Boolean {
+    private fun playPcm(id: String): Int {
         if (!running) {
             Log.e(TAG, "PLAY ERROR: Engine not running")
-            return false
+            return -1
         }
 
         val handle = micHandle ?: run {
-            Log.e(TAG, "PLAY ERROR: Mic handle is null")
-            return false
+            Log.e(TAG, "PLAY ERROR: Mic handle null")
+            return -2
         }
 
         val bytes = sounds[id] ?: run {
-            Log.e(TAG, "PLAY ERROR: PCM not found: $id")
-            return false
+            Log.e(TAG, "PLAY ERROR: PCM not found")
+            return -3
         }
 
         if (bytes.isEmpty() || bytes.size % 2 != 0) {
-            Log.e(TAG, "PLAY ERROR: Invalid PCM size")
-            return false
+            Log.e(TAG, "PLAY ERROR: Invalid PCM")
+            return -4
         }
 
         stopTrack(id)
 
-        return try {
-            val track = handle.createManualTrack() ?: run {
-                Log.e(TAG, "PLAY ERROR: Manual track is null")
-                return false
-            }
+        val track = try {
+            handle.createManualTrack()
+        } catch (e: Exception) {
+            Log.e(TAG, "CREATE MANUAL TRACK ERROR", e)
+            return -6
+        } ?: run {
+            Log.e(TAG, "CREATE MANUAL TRACK RETURNED NULL")
+            return -5
+        }
 
-            tracks[id] = track
+        tracks[id] = track
+
+        return try {
+            track.setVolume(memeGain.coerceIn(0f, 1f))
+            track.play()
 
             worker.execute {
                 try {
-                    track.setVolume(memeGain.coerceIn(0f, 1f))
-                    track.play()
-
                     var offset = 0
 
                     while (
@@ -228,10 +235,13 @@ class ShellService @Keep constructor(
                         offset += written
                     }
 
-                    Log.i(TAG, "PCM written: $id, bytes=$offset")
+                    Log.i(
+                        TAG,
+                        "PCM SENT: $id bytes=$offset"
+                    )
 
                 } catch (e: Exception) {
-                    Log.e(TAG, "PLAY FAILED: $id", e)
+                    Log.e(TAG, "PCM WRITE ERROR", e)
 
                 } finally {
                     if (tracks.remove(id, track)) {
@@ -243,11 +253,14 @@ class ShellService @Keep constructor(
                 }
             }
 
-            true
+            1
 
         } catch (e: Exception) {
-            Log.e(TAG, "TRACK CREATION FAILED", e)
-            false
+            tracks.remove(id)
+            runCatching { track.release() }
+
+            Log.e(TAG, "PLAY ERROR", e)
+            -6
         }
     }
 
@@ -298,7 +311,12 @@ class ShellService @Keep constructor(
                     val meme = data.readFloat()
                     val echo = data.readInt() != 0
 
-                    val error = startEngine(uid, mic, meme, echo)
+                    val error = startEngine(
+                        uid,
+                        mic,
+                        meme,
+                        echo
+                    )
 
                     reply?.writeString(error ?: "")
                     true
@@ -318,7 +336,8 @@ class ShellService @Keep constructor(
 
                     val result = if (
                         existing != null &&
-                        existing.size == samples * 2
+                        samples >= 0 &&
+                        existing.size.toLong() == samples.toLong() * 2
                     ) 1 else 0
 
                     reply?.writeInt(result)
@@ -344,9 +363,7 @@ class ShellService @Keep constructor(
 
                 TX_PLAY -> {
                     val id = data.readString() ?: ""
-                    val result = playPcm(id)
-
-                    reply?.writeInt(if (result) 1 else 0)
+                    reply?.writeInt(playPcm(id))
                     true
                 }
 
@@ -380,11 +397,16 @@ class ShellService @Keep constructor(
                     true
                 }
 
-                else -> super.onTransact(code, data, reply, flags)
+                else -> super.onTransact(
+                    code,
+                    data,
+                    reply,
+                    flags
+                )
             }
         } catch (e: Exception) {
             Log.e(TAG, "TRANSACTION FAILED: $code", e)
-            reply?.writeInt(-1)
+            reply?.writeInt(-99)
             true
         }
     }
