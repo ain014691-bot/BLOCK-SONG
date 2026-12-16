@@ -58,7 +58,9 @@ class MainActivity : Activity() {
     private var memeVolume = 1f
 
     private var routedSoundId: String? = null
-    @Volatile private var routeGeneration = 0
+
+    @Volatile
+    private var routeGeneration = 0
 
     private lateinit var content: LinearLayout
     private lateinit var shizukuStatus: TextView
@@ -172,7 +174,8 @@ class MainActivity : Activity() {
         gameSwitch = createModeSwitch(
             row, "🎮", "GAME", "Koneksi Game", false
         ) { enabled ->
-            if (enabled) startGameConnection() else stopGameConnection()
+            if (enabled) startGameConnection()
+            else stopGameConnection()
         }
 
         addVerticalDivider(row)
@@ -183,7 +186,7 @@ class MainActivity : Activity() {
             if (enabled) {
                 Toast.makeText(
                     this,
-                    "MIC pass-through belum diaktifkan",
+                    "MIC pass-through belum tersedia",
                     Toast.LENGTH_SHORT
                 ).show()
                 micSwitch.isChecked = false
@@ -262,16 +265,15 @@ class MainActivity : Activity() {
         val toggle = Switch(this).apply {
             isChecked = initial
             thumbTintList = ColorStateList.valueOf(WHITE)
-            trackTintList = ColorStateList.valueOf(
-                if (initial) PURPLE else 0xFF55505D.toInt()
-            )
 
             setOnCheckedChangeListener { _, checked ->
                 status.text = if (checked) "ON" else "OFF"
                 status.setTextColor(if (checked) GREEN else MUTED)
+
                 trackTintList = ColorStateList.valueOf(
                     if (checked) PURPLE else 0xFF55505D.toInt()
                 )
+
                 action(checked)
             }
         }
@@ -475,24 +477,12 @@ class MainActivity : Activity() {
             return
         }
 
-        musicStatus.text = "Menghubungkan audio..."
+        musicStatus.text = "Menghubungkan engine..."
 
-        Engine.start(
-            this,
-            ROBLOX_PACKAGE,
-            1f,
-            1f,
-            false
-        ) { error ->
+        Engine.start(this, ROBLOX_PACKAGE, 1f, 1f, false) { error ->
             if (error == null) {
                 gameEnabled = true
                 musicStatus.text = "Engine aktif"
-
-                Toast.makeText(
-                    this,
-                    "Engine aktif",
-                    Toast.LENGTH_SHORT
-                ).show()
 
                 if (musicEnabled && player?.isPlaying == true) {
                     routeCurrentSong()
@@ -557,6 +547,7 @@ class MainActivity : Activity() {
                     songs.add(uri)
                     songNames.add(name)
                 }
+
                 PICK_MEME -> {
                     memes.add(uri)
                     memeNames.add(name)
@@ -661,7 +652,7 @@ class MainActivity : Activity() {
         refreshPlaylist()
     }
 
-    // PEMUTAR MUSIK
+    // MUSIC PLAYER
 
     private fun toggleMusic() {
         if (player?.isPlaying == true) {
@@ -684,7 +675,9 @@ class MainActivity : Activity() {
             musicStatus.text = "Musik diputar di HP"
 
             if (musicEnabled && gameEnabled) routeCurrentSong()
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            musicStatus.text = "Gagal melanjutkan musik: ${e.message}"
+        }
     }
 
     private fun playSong(index: Int) {
@@ -739,32 +732,29 @@ class MainActivity : Activity() {
         }
     }
 
-    // PENGIRIMAN MUSIK KE VIRTUAL MIC
+    // AUDIO ROUTING
 
     private fun routeCurrentSong() {
         if (!gameEnabled || !musicEnabled) return
         if (currentIndex !in songs.indices) return
 
         val uri = songs[currentIndex]
-        val name = songNames[currentIndex]
+        val generation: Int
 
-        // Batalkan pengiriman lama dahulu
         stopRoutedMusic()
+        generation = routeGeneration
 
-        // Ambil generasi SETELAH stop
-        val generation = routeGeneration
-
-        musicStatus.text = "Menyiapkan audio untuk game..."
+        musicStatus.text = "Menyiapkan audio..."
 
         audioWorker.execute {
             var temp: File? = null
 
             try {
-                temp = File(cacheDir, "source_${generation}.audio")
+                temp = File(cacheDir, "source_$generation.audio")
 
                 contentResolver.openInputStream(uri).use { input ->
                     requireNotNull(input) {
-                        "Tidak bisa membaca file lagu"
+                        "File audio tidak bisa dibaca"
                     }
 
                     temp.outputStream().use { output ->
@@ -772,35 +762,34 @@ class MainActivity : Activity() {
                     }
                 }
 
+                require(temp.exists() && temp.length() > 0) {
+                    "File audio kosong"
+                }
+
+                runOnUiThread {
+                    if (!isRouteCurrent(generation, uri)) return@runOnUiThread
+                    musicStatus.text = "Mengonversi audio..."
+                }
+
                 val sound = SoundStore.import(
                     this,
                     temp,
-                    "song_${generation}"
+                    "song_$generation"
                 )
 
                 runOnUiThread {
-                    if (
-                        isFinishing ||
-                        generation != routeGeneration ||
-                        !gameEnabled ||
-                        !musicEnabled ||
-                        currentIndex !in songs.indices ||
-                        songs[currentIndex] != uri
-                    ) {
-                        return@runOnUiThread
-                    }
+                    if (!isRouteCurrent(generation, uri)) return@runOnUiThread
 
                     routedSoundId = sound.id
+                    musicStatus.text = "Mengirim audio ke virtual mic..."
 
                     Engine.play(this, sound) { error ->
                         if (generation != routeGeneration) return@play
 
                         if (error == null) {
-                            musicStatus.text =
-                                "Audio berhasil dikirim ke virtual mic"
+                            musicStatus.text = "Audio diterima Engine"
                         } else {
-                            musicStatus.text =
-                                "Kirim musik gagal: $error"
+                            musicStatus.text = "Gagal mengirim: $error"
                             routedSoundId = null
                         }
                     }
@@ -809,13 +798,22 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (generation == routeGeneration) {
                         musicStatus.text =
-                            "Konversi audio gagal: ${e.message}"
+                            "Gagal menyiapkan audio: ${e.message}"
                     }
                 }
             } finally {
                 temp?.delete()
             }
         }
+    }
+
+    private fun isRouteCurrent(generation: Int, uri: Uri): Boolean {
+        return !isFinishing &&
+            generation == routeGeneration &&
+            gameEnabled &&
+            musicEnabled &&
+            currentIndex in songs.indices &&
+            songs[currentIndex] == uri
     }
 
     private fun stopRoutedMusic() {
