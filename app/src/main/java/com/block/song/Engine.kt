@@ -20,7 +20,9 @@ object Engine {
     private const val CHUNK_SIZE = 256 * 1024
 
     enum class ShizukuState {
-        NOT_RUNNING, NO_PERMISSION, READY
+        NOT_RUNNING,
+        NO_PERMISSION,
+        READY
     }
 
     val io = Executors.newSingleThreadExecutor {
@@ -49,7 +51,9 @@ object Engine {
     }
 
     fun requestPermission() {
-        runCatching { Shizuku.requestPermission(PERM_REQ) }
+        runCatching {
+            Shizuku.requestPermission(PERM_REQ)
+        }
     }
 
     private fun args(ctx: Context) =
@@ -71,13 +75,16 @@ object Engine {
             service: IBinder?
         ) {
             binder = service
+
             flush(
                 if (service?.pingBinder() == true) null
                 else "Shell service tidak merespons"
             )
         }
 
-        override fun onServiceDisconnected(name: ComponentName?) {
+        override fun onServiceDisconnected(
+            name: ComponentName?
+        ) {
             binder = null
             setLive(false)
         }
@@ -85,11 +92,15 @@ object Engine {
 
     private fun flush(error: String?) {
         val callbacks = synchronized(waiting) {
-            ArrayList(waiting).also { waiting.clear() }
+            ArrayList(waiting).also {
+                waiting.clear()
+            }
         }
 
         callbacks.forEach { callback ->
-            io.execute { callback(error) }
+            io.execute {
+                callback(error)
+            }
         }
     }
 
@@ -98,7 +109,9 @@ object Engine {
         callback: (String?) -> Unit
     ) {
         if (binder?.pingBinder() == true) {
-            io.execute { callback(null) }
+            io.execute {
+                callback(null)
+            }
             return
         }
 
@@ -117,7 +130,7 @@ object Engine {
                 return
             }
 
-            else -> {}
+            else -> Unit
         }
 
         val first = synchronized(waiting) {
@@ -134,7 +147,9 @@ object Engine {
                     conn
                 )
             }.onFailure {
-                flush("Gagal menjalankan ShellService: ${it.message}")
+                flush(
+                    "Gagal menjalankan ShellService: ${it.message}"
+                )
             }
         }
 
@@ -173,7 +188,6 @@ object Engine {
             }
 
             reply.setDataPosition(0)
-
             return read(reply)
 
         } finally {
@@ -224,12 +238,13 @@ object Engine {
                         it.writeFloat(micGain)
                         it.writeFloat(memeGain)
                         it.writeInt(if (echoCancel) 1 else 0)
+                    },
+                    {
+                        it.readString()?.takeIf { value ->
+                            value.isNotEmpty()
+                        }
                     }
-                ) {
-                    it.readString()?.takeIf { value ->
-                        value.isNotEmpty()
-                    }
-                }
+                )
             }.getOrElse {
                 "Gagal memulai Engine: ${it.message}"
             }
@@ -270,7 +285,10 @@ object Engine {
         }
     }
 
-    fun setGains(mic: Float, meme: Float) {
+    fun setGains(
+        mic: Float,
+        meme: Float
+    ) {
         io.execute {
             runCatching {
                 if (binder != null) {
@@ -300,7 +318,6 @@ object Engine {
         io.execute {
 
             val error = try {
-
                 val pcm = SoundStore.pcmFile(ctx, sound)
 
                 require(pcm.length() > 0) {
@@ -329,17 +346,15 @@ object Engine {
                 )
 
                 if (exists != 1) {
-
                     val bytes = pcm.readBytes()
 
-                    require(bytes.size == pcm.length().toInt()) {
+                    require(bytes.size.toLong() == pcm.length()) {
                         "Gagal membaca seluruh PCM"
                     }
 
                     var offset = 0
 
                     while (offset < bytes.size) {
-
                         val end = minOf(
                             bytes.size,
                             offset + CHUNK_SIZE
@@ -350,13 +365,11 @@ object Engine {
                             end
                         )
 
-                        val sampleOffset = offset / 2
-
                         val uploaded = call(
                             ShellService.TX_UPLOAD,
                             {
                                 it.writeString(sound.id)
-                                it.writeInt(sampleOffset)
+                                it.writeInt(offset / 2)
                                 it.writeInt(samples)
                                 it.writeByteArray(chunk)
                             },
@@ -365,7 +378,7 @@ object Engine {
 
                         if (uploaded != 1) {
                             throw IllegalStateException(
-                                "UPLOAD GAGAL pada byte $offset"
+                                "Upload gagal pada byte $offset"
                             )
                         }
 
@@ -381,15 +394,21 @@ object Engine {
                     { it.readInt() }
                 )
 
-                if (played != 1) {
-                    throw IllegalStateException(
-                        "TX_PLAY ditolak ShellService"
-                    )
+                when (played) {
+                    1 -> {
+                        monitor(ctx, sound)
+                        null
+                    }
+
+                    -1 -> "Engine belum berjalan"
+                    -2 -> "Virtual mic handle kosong"
+                    -3 -> "PCM tidak ditemukan"
+                    -4 -> "Format PCM tidak valid"
+                    -5 -> "CREATE MANUAL TRACK gagal: hasil null"
+                    -6 -> "Gagal membuat atau memutar AudioTrack"
+                    -99 -> "ShellService mengalami exception"
+                    else -> "TX_PLAY error: $played"
                 }
-
-                monitor(ctx, sound)
-
-                null
 
             } catch (e: Exception) {
                 Log.e(TAG, "PLAY ERROR", e)
@@ -416,7 +435,6 @@ object Engine {
         if (volume <= 0f) return
 
         runCatching {
-
             val bytes = SoundStore.pcmFile(
                 ctx,
                 sound
@@ -478,7 +496,9 @@ object Engine {
                         monitors.remove(entry)
                     }
                 ) {
-                    runCatching { track.release() }
+                    runCatching {
+                        track.release()
+                    }
                 }
             }, duration + 500)
 
@@ -543,7 +563,6 @@ object Engine {
 
     fun statusBlocking(): Map<String, String>? =
         runCatching {
-
             if (binder?.pingBinder() != true) {
                 return null
             }
