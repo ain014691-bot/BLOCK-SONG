@@ -40,7 +40,6 @@ class MainActivity : Activity() {
     private var player: MediaPlayer? = null
     private var memePlayer: MediaPlayer? = null
 
-    private var micEnabled = false
     private var gameEnabled = false
     private var musicEnabled = true
     private var repeatEnabled = false
@@ -55,11 +54,11 @@ class MainActivity : Activity() {
     private val audioWorker = Executors.newSingleThreadExecutor()
 
     private var currentIndex = 0
-    private var currentTab = 0
     private var musicVolume = 0.8f
     private var memeVolume = 1f
+
     private var routedSoundId: String? = null
-    private var routeGeneration = 0
+    @Volatile private var routeGeneration = 0
 
     private lateinit var content: LinearLayout
     private lateinit var shizukuStatus: TextView
@@ -181,13 +180,14 @@ class MainActivity : Activity() {
         micSwitch = createModeSwitch(
             row, "🎙", "MIC", "Mikrofon", false
         ) { enabled ->
-            micEnabled = enabled
-            Toast.makeText(
-                this,
-                "Fitur MIC pass-through belum diaktifkan",
-                Toast.LENGTH_SHORT
-            ).show()
-            if (enabled) micSwitch.isChecked = false
+            if (enabled) {
+                Toast.makeText(
+                    this,
+                    "MIC pass-through belum diaktifkan",
+                    Toast.LENGTH_SHORT
+                ).show()
+                micSwitch.isChecked = false
+            }
         }
 
         addVerticalDivider(row)
@@ -200,12 +200,10 @@ class MainActivity : Activity() {
             if (!enabled) {
                 stopRoutedMusic()
                 musicStatus.text = "Musik lokal tetap berjalan"
+            } else if (player?.isPlaying == true && gameEnabled) {
+                routeCurrentSong()
             } else {
-                if (player?.isPlaying == true && gameEnabled) {
-                    routeCurrentSong()
-                } else {
-                    musicStatus.text = "Pengiriman musik siap"
-                }
+                musicStatus.text = "Pengiriman musik siap"
             }
         }
 
@@ -307,8 +305,6 @@ class MainActivity : Activity() {
     }
 
     private fun showTab(tab: Int) {
-        currentTab = tab
-
         if (::playlist.isInitialized) {
             playlist.visibility = if (tab == 0) View.VISIBLE else View.GONE
         }
@@ -463,7 +459,7 @@ class MainActivity : Activity() {
         parent.addView(seek, LinearLayout.LayoutParams(-1, dp(35)))
     }
 
-    // KONEKSI GAME DAN SHIZUKU
+    // GAME ENGINE
 
     private fun startGameConnection() {
         if (!Shizuku.pingBinder()) {
@@ -479,7 +475,7 @@ class MainActivity : Activity() {
             return
         }
 
-        musicStatus.text = "Menghubungkan virtual audio..."
+        musicStatus.text = "Menghubungkan audio..."
 
         Engine.start(
             this,
@@ -490,11 +486,12 @@ class MainActivity : Activity() {
         ) { error ->
             if (error == null) {
                 gameEnabled = true
-                musicStatus.text = "Koneksi audio aktif"
+                musicStatus.text = "Engine aktif"
+
                 Toast.makeText(
                     this,
-                    "Engine aktif. Coba putar lagu.",
-                    Toast.LENGTH_LONG
+                    "Engine aktif",
+                    Toast.LENGTH_SHORT
                 ).show()
 
                 if (musicEnabled && player?.isPlaying == true) {
@@ -503,7 +500,7 @@ class MainActivity : Activity() {
             } else {
                 gameEnabled = false
                 gameSwitch.isChecked = false
-                musicStatus.text = "Koneksi gagal"
+                musicStatus.text = "Koneksi gagal: $error"
                 Toast.makeText(this, error, Toast.LENGTH_LONG).show()
             }
         }
@@ -664,7 +661,7 @@ class MainActivity : Activity() {
         refreshPlaylist()
     }
 
-    // PEMUTAR MUSIK LOKAL
+    // PEMUTAR MUSIK
 
     private fun toggleMusic() {
         if (player?.isPlaying == true) {
@@ -676,11 +673,8 @@ class MainActivity : Activity() {
         }
 
         if (player == null) {
-            if (songs.isNotEmpty()) {
-                playSong(currentIndex)
-            } else {
-                musicStatus.text = "Tambahkan lagu terlebih dahulu"
-            }
+            if (songs.isNotEmpty()) playSong(currentIndex)
+            else musicStatus.text = "Tambahkan lagu terlebih dahulu"
             return
         }
 
@@ -714,7 +708,6 @@ class MainActivity : Activity() {
                 setOnPreparedListener {
                     it.start()
                     musicStatus.text = "Memutar: ${songNames[index]}"
-
                     updatePlayButton(true)
 
                     if (musicEnabled && gameEnabled) {
@@ -746,7 +739,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // KIRIM MUSIK KE VIRTUAL MIC
+    // PENGIRIMAN MUSIK KE VIRTUAL MIC
 
     private fun routeCurrentSong() {
         if (!gameEnabled || !musicEnabled) return
@@ -754,9 +747,13 @@ class MainActivity : Activity() {
 
         val uri = songs[currentIndex]
         val name = songNames[currentIndex]
-        val generation = ++routeGeneration
 
+        // Batalkan pengiriman lama dahulu
         stopRoutedMusic()
+
+        // Ambil generasi SETELAH stop
+        val generation = routeGeneration
+
         musicStatus.text = "Menyiapkan audio untuk game..."
 
         audioWorker.execute {
@@ -766,7 +763,10 @@ class MainActivity : Activity() {
                 temp = File(cacheDir, "source_${generation}.audio")
 
                 contentResolver.openInputStream(uri).use { input ->
-                    requireNotNull(input) { "Tidak bisa membaca file lagu" }
+                    requireNotNull(input) {
+                        "Tidak bisa membaca file lagu"
+                    }
+
                     temp.outputStream().use { output ->
                         input.copyTo(output)
                     }
@@ -779,8 +779,11 @@ class MainActivity : Activity() {
                 )
 
                 runOnUiThread {
-                    if (isFinishing || generation != routeGeneration ||
-                        !gameEnabled || !musicEnabled ||
+                    if (
+                        isFinishing ||
+                        generation != routeGeneration ||
+                        !gameEnabled ||
+                        !musicEnabled ||
                         currentIndex !in songs.indices ||
                         songs[currentIndex] != uri
                     ) {
@@ -790,11 +793,14 @@ class MainActivity : Activity() {
                     routedSoundId = sound.id
 
                     Engine.play(this, sound) { error ->
+                        if (generation != routeGeneration) return@play
+
                         if (error == null) {
                             musicStatus.text =
-                                "Musik lokal + pengiriman ke game: $name"
+                                "Audio berhasil dikirim ke virtual mic"
                         } else {
-                            musicStatus.text = "Kirim musik gagal: $error"
+                            musicStatus.text =
+                                "Kirim musik gagal: $error"
                             routedSoundId = null
                         }
                     }
@@ -869,7 +875,7 @@ class MainActivity : Activity() {
         updatePlayButton(false)
     }
 
-    // SOUNDBOARD LOKAL
+    // SOUNDBOARD
 
     private fun playMeme(index: Int) {
         if (index !in memes.indices) return
@@ -887,8 +893,8 @@ class MainActivity : Activity() {
 
                 setDataSource(this@MainActivity, memes[index])
                 setVolume(memeVolume, memeVolume)
-                prepareAsync()
                 setOnPreparedListener { it.start() }
+                prepareAsync()
             }
         } catch (_: Exception) {
             Toast.makeText(this, "Gagal memutar meme", Toast.LENGTH_SHORT).show()
@@ -1067,8 +1073,8 @@ class MainActivity : Activity() {
         }
 
         audioWorker.shutdownNow()
-
         Shizuku.removeRequestPermissionResultListener(permissionListener)
+
         super.onDestroy()
     }
 }
