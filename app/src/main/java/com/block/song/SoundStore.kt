@@ -9,6 +9,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.roundToInt
 
 object SoundStore {
 
@@ -18,34 +19,39 @@ object SoundStore {
         val file: File
     )
 
-    private fun soundDirectory(ctx: Context): File {
-        return File(ctx.filesDir, "sounds").apply {
-            if (!exists()) mkdirs()
-        }
-    }
+    private const val TARGET_RATE = 48000
 
-    fun all(ctx: Context): List<Sound> {
-        return soundDirectory(ctx).listFiles()
+    private fun soundDirectory(ctx: Context) =
+        File(ctx.filesDir, "sounds").apply { mkdirs() }
+
+    fun all(ctx: Context): List<Sound> =
+        soundDirectory(ctx).listFiles()
             ?.filter { it.isFile && it.extension == "pcm" }
-            ?.map {
-                Sound(it.nameWithoutExtension, it.nameWithoutExtension, it)
-            } ?: emptyList()
-    }
+            ?.map { Sound(it.nameWithoutExtension, it.nameWithoutExtension, it) }
+            ?: emptyList()
 
     fun pcmFile(ctx: Context, sound: Sound): File {
-        require(sound.file.exists()) { "File audio tidak ditemukan" }
+        require(sound.file.exists() && sound.file.length() > 0) {
+            "File PCM tidak ditemukan atau kosong"
+        }
         return sound.file
     }
 
     fun import(ctx: Context, source: File, name: String): Sound {
-        require(source.exists()) { "File sumber tidak ditemukan" }
+        require(source.exists() && source.length() > 0) {
+            "File sumber tidak ditemukan atau kosong"
+        }
 
-        val safeName = name
-            .replace(Regex("[^a-zA-Z0-9_-]"), "_")
-            .ifBlank { "sound" }
+        val safeName = name.replace(
+            Regex("[^a-zA-Z0-9_-]"), "_"
+        ).ifBlank { "sound" }
 
         val output = File(soundDirectory(ctx), "$safeName.pcm")
         decodeToPcm(source, output)
+
+        require(output.exists() && output.length() >= 2) {
+            "Hasil konversi PCM kosong"
+        }
 
         return Sound(safeName, safeName, output)
     }
@@ -77,10 +83,16 @@ object SoundStore {
 
             extractor.selectTrack(trackIndex)
 
-            val mime = inputFormat.getString(MediaFormat.KEY_MIME)!!
-            decoder = MediaCodec.createDecoderByType(mime)
+            decoder = MediaCodec.createDecoderByType(
+                inputFormat.getString(MediaFormat.KEY_MIME)!!
+            )
+
             decoder.configure(inputFormat, null, null, 0)
             decoder.start()
+
+            var outputRate = TARGET_RATE
+            var outputChannels = 1
+            var encoding = MediaCodecInfoFallback.PCM_16
 
             FileOutputStream(output).use { stream ->
                 val info = MediaCodec.BufferInfo()
@@ -89,21 +101,23 @@ object SoundStore {
 
                 while (!outputDone) {
                     if (!inputDone) {
-                        val index = decoder.dequeueInputBuffer(10000)
+                        val inputIndex = decoder.dequeueInputBuffer(10000)
 
-                        if (index >= 0) {
-                            val buffer = decoder.getInputBuffer(index)!!
+                        if (inputIndex >= 0) {
+                            val buffer = decoder.getInputBuffer(inputIndex)!!
+                            buffer.clear()
+
                             val size = extractor.readSampleData(buffer, 0)
 
                             if (size < 0) {
                                 decoder.queueInputBuffer(
-                                    index, 0, 0, 0,
+                                    inputIndex, 0, 0, 0,
                                     MediaCodec.BUFFER_FLAG_END_OF_STREAM
                                 )
                                 inputDone = true
                             } else {
                                 decoder.queueInputBuffer(
-                                    index, 0, size,
+                                    inputIndex, 0, size,
                                     extractor.sampleTime, 0
                                 )
                                 extractor.advance()
@@ -111,42 +125,70 @@ object SoundStore {
                         }
                     }
 
-                    val outIndex = decoder.dequeueOutputBuffer(info, 10000)
+                    val outputIndex = decoder.dequeueOutputBuffer(info, 10000)
 
-                    if (outIndex >= 0) {
-                        val buffer = decoder.getOutputBuffer(outIndex)!!
-
-                        if (info.size > 0) {
-                            buffer.position(info.offset)
-                            buffer.limit(info.offset + info.size)
-
-                            val pcm = ByteArray(info.size)
-                            buffer.get(pcm)
-
+                    when {
+                        outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             val format = decoder.outputFormat
-                            val channels = format.getInteger(
-                                MediaFormat.KEY_CHANNEL_COUNT
-                            )
-                            val rate = format.getInteger(
+
+                            outputRate = format.getInteger(
                                 MediaFormat.KEY_SAMPLE_RATE
                             )
 
-                            val converted = convertPcm(
-                                pcm, channels, rate
+                            outputChannels = format.getInteger(
+                                MediaFormat.KEY_CHANNEL_COUNT
                             )
-                            stream.write(converted)
+
+                            if (format.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                                encoding = format.getInteger(
+                                    MediaFormat.KEY_PCM_ENCODING
+                                )
+                            }
+
+                            require(
+                                encoding == MediaCodecInfoFallback.PCM_16
+                            ) {
+                                "Decoder menghasilkan PCM bukan 16-bit"
+                            }
                         }
 
-                        if (info.flags and
-                            MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                        ) {
-                            outputDone = true
-                        }
+                        outputIndex >= 0 -> {
+                            try {
+                                if (info.size > 0) {
+                                    val buffer = decoder.getOutputBuffer(outputIndex)!!
+                                    buffer.position(info.offset)
+                                    buffer.limit(info.offset + info.size)
 
-                        decoder.releaseOutputBuffer(outIndex, false)
+                                    val bytes = ByteArray(info.size)
+                                    buffer.get(bytes)
+
+                                    val pcm = convertPcm(
+                                        bytes,
+                                        outputChannels,
+                                        outputRate
+                                    )
+
+                                    stream.write(pcm)
+                                }
+
+                                if (
+                                    info.flags and
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                                ) {
+                                    outputDone = true
+                                }
+                            } finally {
+                                decoder.releaseOutputBuffer(outputIndex, false)
+                            }
+                        }
                     }
                 }
             }
+
+            require(output.length() >= 2) {
+                "Decoder tidak menghasilkan audio"
+            }
+
         } catch (e: Exception) {
             output.delete()
             throw IllegalStateException(
@@ -155,7 +197,7 @@ object SoundStore {
         } finally {
             runCatching { decoder?.stop() }
             runCatching { decoder?.release() }
-            extractor.release()
+            runCatching { extractor.release() }
         }
     }
 
@@ -164,6 +206,10 @@ object SoundStore {
         channels: Int,
         sampleRate: Int
     ): ByteArray {
+        require(channels > 0 && sampleRate > 0) {
+            "Format PCM tidak valid"
+        }
+
         val input = ByteBuffer.wrap(bytes)
             .order(ByteOrder.LITTLE_ENDIAN)
             .asShortBuffer()
@@ -171,51 +217,52 @@ object SoundStore {
         val samples = ShortArray(input.remaining())
         input.get(samples)
 
-        val mono = if (channels == 1) samples else {
-            ShortArray(samples.size / channels) { i ->
-                var total = 0
-                for (c in 0 until channels) {
-                    total += samples[i * channels + c].toInt()
-                }
-                (total / channels).toShort()
+        val usable = samples.size - samples.size % channels
+        require(usable > 0) { "Data PCM kosong" }
+
+        val mono = ShortArray(usable / channels) { i ->
+            var total = 0L
+
+            for (c in 0 until channels) {
+                total += samples[i * channels + c].toLong()
             }
+
+            (total / channels).toInt()
+                .coerceIn(-32768, 32767).toShort()
         }
 
-        if (sampleRate == 48000) {
-            return ByteBuffer.allocate(mono.size * 2)
-                .order(ByteOrder.LITTLE_ENDIAN)
-                .asShortBuffer()
-                .put(mono)
-                .let { buffer ->
-                    ByteArray(mono.size * 2).also {
-                        ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN)
-                            .asShortBuffer().put(mono)
-                    }
-                }
-        }
+        val resampled = if (sampleRate == TARGET_RATE) {
+            mono
+        } else {
+            val count = (
+                mono.size.toLong() * TARGET_RATE / sampleRate
+            ).toInt().coerceAtLeast(1)
 
-        val outputCount = (mono.size.toLong() * 48000 / sampleRate).toInt()
-        val resampled = ShortArray(outputCount)
+            ShortArray(count) { i ->
+                val position = i.toDouble() * sampleRate / TARGET_RATE
+                val left = position.toInt().coerceIn(0, mono.lastIndex)
+                val right = (left + 1).coerceAtMost(mono.lastIndex)
+                val fraction = position - left
 
-        for (i in resampled.indices) {
-            val position = i.toDouble() * sampleRate / 48000
-            val left = position.toInt().coerceIn(0, mono.lastIndex)
-            val right = (left + 1).coerceAtMost(mono.lastIndex)
-            val fraction = position - left
-
-            resampled[i] = (
-                mono[left] * (1.0 - fraction) +
-                mono[right] * fraction
-            ).toInt().coerceIn(-32768, 32767).toShort()
+                (
+                    mono[left] * (1.0 - fraction) +
+                    mono[right] * fraction
+                ).roundToInt().coerceIn(-32768, 32767).toShort()
+            }
         }
 
         val result = ByteBuffer.allocate(resampled.size * 2)
             .order(ByteOrder.LITTLE_ENDIAN)
+
         resampled.forEach { result.putShort(it) }
+
         return result.array()
     }
 
-    fun delete(ctx: Context, sound: Sound): Boolean {
-        return sound.file.delete()
+    fun delete(ctx: Context, sound: Sound): Boolean =
+        sound.file.delete()
+
+    private object MediaCodecInfoFallback {
+        const val PCM_16 = 2
     }
 }
