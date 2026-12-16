@@ -2,6 +2,7 @@
 package com.block.song
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -34,12 +35,12 @@ class ShellService @Keep constructor(
         const val TX_GAINS = IBinder.FIRST_CALL_TRANSACTION + 6
         const val TX_STATUS = IBinder.FIRST_CALL_TRANSACTION + 7
         const val TX_STOP_ID = IBinder.FIRST_CALL_TRANSACTION + 8
-
         const val TX_DESTROY = 16777115
-        const val SR = 48000
 
+        const val SR = 48000
         private const val TAG = "BLOCK_SONG_SERVICE"
         private const val MAX_AUDIO_SIZE = 50 * 1024 * 1024
+        private const val CHUNK_SIZE = 256 * 1024
     }
 
     private val worker = Executors.newCachedThreadPool()
@@ -50,23 +51,26 @@ class ShellService @Keep constructor(
     private var engine: VMicEngine? = null
     private var micHandle: VMicHandle? = null
 
-    @Volatile
-    private var running = false
-
-    @Volatile
-    private var targetUid = -1
-
-    @Volatile
-    private var micGain = 1f
-
-    @Volatile
-    private var memeGain = 1f
-
-    @Volatile
-    private var echoCancel = false
+    @Volatile private var running = false
+    @Volatile private var targetUid = -1
+    @Volatile private var micGain = 1f
+    @Volatile private var memeGain = 1f
+    @Volatile private var echoCancel = false
 
     init {
         attachInterface(null, DESCRIPTOR)
+    }
+
+    private fun cleanup() {
+        running = false
+        stopAllTracks()
+        sounds.clear()
+
+        runCatching { micHandle?.close() }
+
+        micHandle = null
+        engine = null
+        targetUid = -1
     }
 
     private fun stopTrack(id: String) {
@@ -81,22 +85,7 @@ class ShellService @Keep constructor(
     }
 
     private fun stopAllTracks() {
-        tracks.keys.toList().forEach {
-            stopTrack(it)
-        }
-    }
-
-    private fun cleanup() {
-        running = false
-        stopAllTracks()
-        sounds.clear()
-
-        runCatching {
-            micHandle?.close()
-        }
-
-        micHandle = null
-        engine = null
+        tracks.keys.toList().forEach { stopTrack(it) }
     }
 
     private fun startEngine(
@@ -145,15 +134,44 @@ class ShellService @Keep constructor(
         }
     }
 
+    private fun upload(
+        id: String,
+        offset: Int,
+        totalSamples: Int,
+        chunk: ByteArray
+    ): Boolean {
+        if (id.isBlank()) return false
+        if (totalSamples <= 0) return false
+        if (totalSamples > MAX_AUDIO_SIZE / 2) return false
+        if (chunk.isEmpty() || chunk.size % 2 != 0) return false
+        if (chunk.size > CHUNK_SIZE) return false
+        if (offset < 0 || offset + chunk.size / 2 > totalSamples) return false
+
+        val totalBytes = totalSamples * 2
+        val data = sounds.computeIfAbsent(id) {
+            ByteArray(totalBytes)
+        }
+
+        if (data.size != totalBytes) return false
+
+        System.arraycopy(
+            chunk,
+            0,
+            data,
+            offset * 2,
+            chunk.size
+        )
+
+        return true
+    }
+
     private fun playPcm(id: String): Boolean {
         if (!running) return false
 
         val handle = micHandle ?: return false
         val bytes = sounds[id] ?: return false
 
-        if (bytes.isEmpty() || bytes.size % 2 != 0) {
-            return false
-        }
+        if (bytes.isEmpty() || bytes.size % 2 != 0) return false
 
         stopTrack(id)
 
@@ -165,7 +183,7 @@ class ShellService @Keep constructor(
 
             worker.execute {
                 try {
-                    track.setVolume(memeGain)
+                    track.setVolume(memeGain.coerceIn(0f, 1f))
                     track.play()
 
                     var offset = 0
@@ -184,12 +202,14 @@ class ShellService @Keep constructor(
 
                         if (written <= 0) {
                             throw IllegalStateException(
-                                "AudioTrack write failed: $written"
+                                "AudioTrack write error: $written"
                             )
                         }
 
                         offset += written
                     }
+
+                    Log.i(TAG, "PCM playback completed: $id")
 
                 } catch (e: Exception) {
                     Log.e(TAG, "PLAY FAILED: $id", e)
@@ -212,6 +232,35 @@ class ShellService @Keep constructor(
         }
     }
 
+    private fun stopSound(id: String) {
+        stopTrack(id)
+    }
+
+    private fun setGains(mic: Float, meme: Float) {
+        micGain = mic.coerceIn(0f, 2f)
+        memeGain = meme.coerceIn(0f, 2f)
+
+        tracks.values.forEach { track ->
+            runCatching {
+                track.setVolume(memeGain.coerceIn(0f, 1f))
+            }
+        }
+    }
+
+    private fun status(): String {
+        return buildString {
+            appendLine("running=$running")
+            appendLine("targetUid=$targetUid")
+            appendLine("micGain=$micGain")
+            appendLine("memeGain=$memeGain")
+            appendLine("echoCancel=$echoCancel")
+            appendLine("micHandle=${micHandle != null}")
+            appendLine("engine=${engine != null}")
+            appendLine("sounds=${sounds.size}")
+            appendLine("tracks=${tracks.size}")
+        }
+    }
+
     override fun onTransact(
         code: Int,
         data: Parcel,
@@ -219,161 +268,120 @@ class ShellService @Keep constructor(
         flags: Int
     ): Boolean {
 
-        if (code == INTERFACE_TRANSACTION) {
-            reply?.writeString(DESCRIPTOR)
+        if (code == TX_DESTROY) {
+            cleanup()
+            worker.shutdownNow()
+            reply?.writeNoException()
             return true
         }
 
-        return when (code) {
+        return try {
+            when (code) {
 
-            TX_START -> {
-                val uid = data.readInt()
-                val mic = data.readFloat()
-                val meme = data.readFloat()
-                val echo = data.readInt() != 0
+                TX_START -> {
+                    val uid = data.readInt()
+                    val mic = data.readFloat()
+                    val meme = data.readFloat()
+                    val echo = data.readInt() != 0
 
-                val error = startEngine(
-                    uid,
-                    mic,
-                    meme,
-                    echo
-                )
+                    val error = startEngine(uid, mic, meme, echo)
 
-                reply?.writeString(error ?: "")
-                true
-            }
+                    reply?.writeNoException()
+                    reply?.writeString(error ?: "")
+                    true
+                }
 
-            TX_STOP -> {
-                cleanup()
-                reply?.writeInt(1)
-                true
-            }
+                TX_STOP -> {
+                    cleanup()
 
-            TX_HAS -> {
-                val id = data.readString() ?: ""
-                val samples = data.readInt()
-                val bytes = sounds[id]
+                    reply?.writeNoException()
+                    reply?.writeInt(1)
+                    true
+                }
 
-                reply?.writeInt(
-                    if (
-                        bytes != null &&
-                        bytes.size == samples * 2
+                TX_HAS -> {
+                    val id = data.readString() ?: ""
+                    val samples = data.readInt()
+
+                    val existing = sounds[id]
+                    val result = if (
+                        existing != null &&
+                        existing.size == samples * 2
                     ) 1 else 0
-                )
-                true
-            }
 
-            TX_UPLOAD -> {
-                val id = data.readString() ?: ""
-                val offset = data.readInt()
-                val samples = data.readInt()
-                val chunk = data.createByteArray() ?: ByteArray(0)
-
-                val totalBytes = samples.toLong() * 2L
-                val end = offset.toLong() * 2L + chunk.size
-
-                if (
-                    id.isBlank() ||
-                    totalBytes <= 0 ||
-                    totalBytes > MAX_AUDIO_SIZE ||
-                    offset < 0 ||
-                    end > totalBytes
-                ) {
-                    reply?.writeInt(0)
-                    return true
+                    reply?.writeNoException()
+                    reply?.writeInt(result)
+                    true
                 }
 
-                val buffer = sounds.getOrPut(id) {
-                    ByteArray(totalBytes.toInt())
+                TX_UPLOAD -> {
+                    val id = data.readString() ?: ""
+                    val offset = data.readInt()
+                    val totalSamples = data.readInt()
+                    val chunk = data.createByteArray() ?: ByteArray(0)
+
+                    val result = upload(
+                        id,
+                        offset,
+                        totalSamples,
+                        chunk
+                    )
+
+                    reply?.writeNoException()
+                    reply?.writeInt(if (result) 1 else 0)
+                    true
                 }
 
-                if (buffer.size != totalBytes.toInt()) {
-                    sounds.remove(id)
-                    reply?.writeInt(0)
-                    return true
+                TX_PLAY -> {
+                    val id = data.readString() ?: ""
+                    val result = playPcm(id)
+
+                    reply?.writeNoException()
+                    reply?.writeInt(if (result) 1 else 0)
+                    true
                 }
 
-                System.arraycopy(
-                    chunk,
-                    0,
-                    buffer,
-                    offset * 2,
-                    chunk.size
-                )
+                TX_STOP_ID -> {
+                    val id = data.readString() ?: ""
+                    stopSound(id)
 
-                reply?.writeInt(1)
-                true
-            }
-
-            TX_PLAY -> {
-                val id = data.readString() ?: ""
-                reply?.writeInt(
-                    if (playPcm(id)) 1 else 0
-                )
-                true
-            }
-
-            TX_STOP_ID -> {
-                val id = data.readString() ?: ""
-                stopTrack(id)
-                reply?.writeInt(1)
-                true
-            }
-
-            TX_STOP_SOUNDS -> {
-                stopAllTracks()
-                reply?.writeInt(1)
-                true
-            }
-
-            TX_GAINS -> {
-                micGain = data.readFloat().coerceIn(0f, 2f)
-                memeGain = data.readFloat().coerceIn(0f, 2f)
-
-                tracks.values.forEach {
-                    runCatching {
-                        it.setVolume(memeGain)
-                    }
+                    reply?.writeNoException()
+                    reply?.writeInt(1)
+                    true
                 }
 
-                reply?.writeInt(1)
-                true
-            }
+                TX_STOP_SOUNDS -> {
+                    stopAllTracks()
 
-            TX_STATUS -> {
-                val status = buildString {
-                    appendLine("BLOCK SONG")
-                    appendLine("Running=$running")
-                    appendLine("TargetUID=$targetUid")
-                    appendLine("MicGain=$micGain")
-                    appendLine("MemeGain=$memeGain")
-                    appendLine("EchoCancel=$echoCancel")
-                    appendLine("Tracks=${tracks.size}")
-                    append("Sounds=${sounds.size}")
+                    reply?.writeNoException()
+                    reply?.writeInt(1)
+                    true
                 }
 
-                reply?.writeString(status)
-                true
-            }
+                TX_GAINS -> {
+                    val mic = data.readFloat()
+                    val meme = data.readFloat()
 
-            TX_DESTROY -> {
-                cleanup()
-                reply?.writeInt(1)
+                    setGains(mic, meme)
 
-                worker.execute {
-                    Thread.sleep(200)
-                    kotlin.system.exitProcess(0)
+                    reply?.writeNoException()
+                    reply?.writeInt(1)
+                    true
                 }
 
-                true
-            }
+                TX_STATUS -> {
+                    reply?.writeNoException()
+                    reply?.writeString(status())
+                    true
+                }
 
-            else -> super.onTransact(
-                code,
-                data,
-                reply,
-                flags
-            )
+                else -> super.onTransact(code, data, reply, flags)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "TRANSACTION FAILED: $code", e)
+
+            reply?.writeException(e)
+            true
         }
     }
 }
