@@ -2,8 +2,6 @@
 package com.block.song
 
 import android.content.Context
-import android.content.pm.PackageManager
-import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaRecorder
@@ -38,9 +36,10 @@ class ShellService @Keep constructor(
         const val TX_DESTROY = 16777115
 
         const val SR = 48000
+
         private const val TAG = "BLOCK_SONG_SERVICE"
         private const val MAX_AUDIO_SIZE = 50 * 1024 * 1024
-        private const val CHUNK_SIZE = 256 * 1024
+        private const val MAX_CHUNK_SIZE = 256 * 1024
     }
 
     private val worker = Executors.newCachedThreadPool()
@@ -140,14 +139,19 @@ class ShellService @Keep constructor(
         totalSamples: Int,
         chunk: ByteArray
     ): Boolean {
-        if (id.isBlank()) return false
+        if (!running || id.isBlank()) return false
         if (totalSamples <= 0) return false
         if (totalSamples > MAX_AUDIO_SIZE / 2) return false
         if (chunk.isEmpty() || chunk.size % 2 != 0) return false
-        if (chunk.size > CHUNK_SIZE) return false
-        if (offset < 0 || offset + chunk.size / 2 > totalSamples) return false
+        if (chunk.size > MAX_CHUNK_SIZE) return false
+        if (offset < 0) return false
 
         val totalBytes = totalSamples * 2
+        val start = offset.toLong() * 2
+        val end = start + chunk.size
+
+        if (end > totalBytes) return false
+
         val data = sounds.computeIfAbsent(id) {
             ByteArray(totalBytes)
         }
@@ -158,7 +162,7 @@ class ShellService @Keep constructor(
             chunk,
             0,
             data,
-            offset * 2,
+            start.toInt(),
             chunk.size
         )
 
@@ -166,18 +170,33 @@ class ShellService @Keep constructor(
     }
 
     private fun playPcm(id: String): Boolean {
-        if (!running) return false
+        if (!running) {
+            Log.e(TAG, "PLAY ERROR: Engine not running")
+            return false
+        }
 
-        val handle = micHandle ?: return false
-        val bytes = sounds[id] ?: return false
+        val handle = micHandle ?: run {
+            Log.e(TAG, "PLAY ERROR: Mic handle is null")
+            return false
+        }
 
-        if (bytes.isEmpty() || bytes.size % 2 != 0) return false
+        val bytes = sounds[id] ?: run {
+            Log.e(TAG, "PLAY ERROR: PCM not found: $id")
+            return false
+        }
+
+        if (bytes.isEmpty() || bytes.size % 2 != 0) {
+            Log.e(TAG, "PLAY ERROR: Invalid PCM size")
+            return false
+        }
 
         stopTrack(id)
 
         return try {
-            val track = handle.createManualTrack()
-                ?: return false
+            val track = handle.createManualTrack() ?: run {
+                Log.e(TAG, "PLAY ERROR: Manual track is null")
+                return false
+            }
 
             tracks[id] = track
 
@@ -209,7 +228,7 @@ class ShellService @Keep constructor(
                         offset += written
                     }
 
-                    Log.i(TAG, "PCM playback completed: $id")
+                    Log.i(TAG, "PCM written: $id, bytes=$offset")
 
                 } catch (e: Exception) {
                     Log.e(TAG, "PLAY FAILED: $id", e)
@@ -230,10 +249,6 @@ class ShellService @Keep constructor(
             Log.e(TAG, "TRACK CREATION FAILED", e)
             false
         }
-    }
-
-    private fun stopSound(id: String) {
-        stopTrack(id)
     }
 
     private fun setGains(mic: Float, meme: Float) {
@@ -271,7 +286,6 @@ class ShellService @Keep constructor(
         if (code == TX_DESTROY) {
             cleanup()
             worker.shutdownNow()
-            reply?.writeNoException()
             return true
         }
 
@@ -286,15 +300,12 @@ class ShellService @Keep constructor(
 
                     val error = startEngine(uid, mic, meme, echo)
 
-                    reply?.writeNoException()
                     reply?.writeString(error ?: "")
                     true
                 }
 
                 TX_STOP -> {
                     cleanup()
-
-                    reply?.writeNoException()
                     reply?.writeInt(1)
                     true
                 }
@@ -304,12 +315,12 @@ class ShellService @Keep constructor(
                     val samples = data.readInt()
 
                     val existing = sounds[id]
+
                     val result = if (
                         existing != null &&
                         existing.size == samples * 2
                     ) 1 else 0
 
-                    reply?.writeNoException()
                     reply?.writeInt(result)
                     true
                 }
@@ -327,7 +338,6 @@ class ShellService @Keep constructor(
                         chunk
                     )
 
-                    reply?.writeNoException()
                     reply?.writeInt(if (result) 1 else 0)
                     true
                 }
@@ -336,16 +346,14 @@ class ShellService @Keep constructor(
                     val id = data.readString() ?: ""
                     val result = playPcm(id)
 
-                    reply?.writeNoException()
                     reply?.writeInt(if (result) 1 else 0)
                     true
                 }
 
                 TX_STOP_ID -> {
                     val id = data.readString() ?: ""
-                    stopSound(id)
+                    stopTrack(id)
 
-                    reply?.writeNoException()
                     reply?.writeInt(1)
                     true
                 }
@@ -353,7 +361,6 @@ class ShellService @Keep constructor(
                 TX_STOP_SOUNDS -> {
                     stopAllTracks()
 
-                    reply?.writeNoException()
                     reply?.writeInt(1)
                     true
                 }
@@ -364,13 +371,11 @@ class ShellService @Keep constructor(
 
                     setGains(mic, meme)
 
-                    reply?.writeNoException()
                     reply?.writeInt(1)
                     true
                 }
 
                 TX_STATUS -> {
-                    reply?.writeNoException()
                     reply?.writeString(status())
                     true
                 }
@@ -379,8 +384,7 @@ class ShellService @Keep constructor(
             }
         } catch (e: Exception) {
             Log.e(TAG, "TRANSACTION FAILED: $code", e)
-
-            reply?.writeException(e)
+            reply?.writeInt(-1)
             true
         }
     }
