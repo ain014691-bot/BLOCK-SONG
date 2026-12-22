@@ -571,7 +571,14 @@ class ShellService @Keep constructor(
 
                 TX_CHUNK -> {
                     val id = data.readString() ?: ""
-                    val samples = data.createShortArray() ?: ShortArray(0)
+                    val sampleCount = data.readInt()
+                    val samples = if (sampleCount in 0..4096) {
+                        ShortArray(sampleCount) {
+                            data.readInt().toShort()
+                        }
+                    } else {
+                        ShortArray(0)
+                    }
                     reply?.writeInt(sendStreamChunk(id, samples))
                     true
                 }
