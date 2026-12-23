@@ -30,7 +30,7 @@ class MainActivity : Activity() {
 
         private const val BG = 0xFF050507.toInt()
         private const val CARD = 0xFF14121A.toInt()
-        private const val PURPLE = 0xFFB52BFF.toInt()
+        private const val PURPLE = 0xFFFF304F.toInt()
         private const val WHITE = 0xFFF7F2FF.toInt()
         private const val MUTED = 0xFFAAA6B5.toInt()
         private const val GREEN = 0xFF39FF59.toInt()
@@ -63,6 +63,13 @@ class MainActivity : Activity() {
     private var routeGeneration = 0
 
     private lateinit var content: LinearLayout
+    private lateinit var pageHome: View
+    private lateinit var pageMixer: View
+    private lateinit var pageSettings: View
+    private lateinit var navHome: Button
+    private lateinit var navMixer: Button
+    private lateinit var navSettings: Button
+    private var currentPage = 0
     private lateinit var shizukuStatus: TextView
     private lateinit var musicStatus: TextView
     private lateinit var playlist: LinearLayout
@@ -92,36 +99,154 @@ class MainActivity : Activity() {
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        window.statusBarColor = BG
-        window.navigationBarColor = BG
-
-        Shizuku.addRequestPermissionResultListener(permissionListener)
-
-        buildInterface()
-        updateShizukuStatus()
-    }
-
-    private fun buildInterface() {
+    override fun onCreate    private fun buildInterface() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(BG)
         }
 
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
-            isVerticalScrollBarEnabled = false
+        val pageHost = FrameLayout(this).apply {
+            setBackgroundColor(BG)
         }
 
-        content = LinearLayout(this).apply {
+        val homeScroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            setBackgroundColor(BG)
+        }
+        val homeContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(18), dp(14), dp(18))
         }
+        content = homeContent
+        homeScroll.addView(homeContent)
 
-        scroll.addView(content)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        buildHeader()
+        buildModePanel()
+        buildTabs()
+        buildPlaylist()
+        buildSoundboard()
+        OnlineMusicPanel.attach(this, content)
+        buildPlayerControls()
+        pageHome = homeScroll
+
+        val mixerScroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            setBackgroundColor(BG)
+        }
+        val mixerContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(18), dp(14), dp(18))
+        }
+        content = mixerContent
+        mixerContent.addView(makeText("AUDIO MIXER", 19f, WHITE, true))
+        mixerContent.addView(
+            makeText("Atur tingkat suara musik dan meme.", 11f, MUTED)
+        )
+        buildVolumePanel()
+        mixerScroll.addView(mixerContent)
+        pageMixer = mixerScroll
+
+        val settingsScroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            setBackgroundColor(BG)
+        }
+        val settingsContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(18), dp(14), dp(18))
+        }
+        content = settingsContent
+        buildSettingsPage()
+        settingsScroll.addView(settingsContent)
+        pageSettings = settingsScroll
+
+        pageHost.addView(pageHome, FrameLayout.LayoutParams(-1, -1))
+        pageHost.addView(pageMixer, FrameLayout.LayoutParams(-1, -1))
+        pageHost.addView(pageSettings, FrameLayout.LayoutParams(-1, -1))
+        root.addView(pageHost, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        val navigation = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(7), dp(5), dp(7), dp(5))
+            background = rounded(CARD, 16)
+        }
+
+        navHome = addButton(navigation, "⌂\nBERANDA", 1f) {
+            showPage(0)
+        }
+        navMixer = addButton(navigation, "≋\nMIXER", 1f) {
+            showPage(1)
+        }
+        navSettings = addButton(navigation, "⚙\nPENGATURAN", 1f) {
+            showPage(2)
+        }
+
+        root.addView(navigation, LinearLayout.LayoutParams(-1, dp(58)).apply {
+            leftMargin = dp(10)
+            rightMargin = dp(10)
+            bottomMargin = dp(8)
+        })
+
+        setContentView(root)
+        showPage(0)
+    }
+
+    private fun showPage(page: Int) {
+        currentPage = page.coerceIn(0, 2)
+        pageHome.visibility = if (currentPage == 0) View.VISIBLE else View.GONE
+        pageMixer.visibility = if (currentPage == 1) View.VISIBLE else View.GONE
+        pageSettings.visibility = if (currentPage == 2) View.VISIBLE else View.GONE
+
+        navHome.background = rounded(
+            if (currentPage == 0) PURPLE else 0xFF28232E.toInt(), 12
+        )
+        navMixer.background = rounded(
+            if (currentPage == 1) PURPLE else 0xFF28232E.toInt(), 12
+        )
+        navSettings.background = rounded(
+            if (currentPage == 2) PURPLE else 0xFF28232E.toInt(), 12
+        )
+        navHome.setTextColor(if (currentPage == 0) Color.BLACK else WHITE)
+        navMixer.setTextColor(if (currentPage == 1) Color.BLACK else WHITE)
+        navSettings.setTextColor(if (currentPage == 2) Color.BLACK else WHITE)
+    }
+
+    private fun buildSettingsPage() {
+        content.addView(makeText("PENGATURAN", 19f, WHITE, true))
+
+        val systemCard = makeGlowCard()
+        systemCard.addView(makeText("STATUS SISTEM", 13f, PURPLE, true))
+        systemCard.addView(
+            makeText(
+                "Periksa layanan Shizuku sebelum menghubungkan audio ke game.",
+                11f,
+                MUTED
+            )
+        )
+        addButton(systemCard, "PERIKSA SHIZUKU", 1f, true) {
+            updateShizukuStatus()
+            Toast.makeText(
+                this,
+                "Status Shizuku diperbarui",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        content.addView(systemCard, sectionParams())
+
+        val infoCard = makeCard()
+        infoCard.addView(makeText("TENTANG APLIKASI", 13f, PURPLE, true))
+        infoCard.addView(makeText("BLOCK SONG BY JULAK", 14f, WHITE, true))
+        infoCard.addView(
+            makeText("Pemutar musik dan meme soundboard.", 11f, MUTED)
+        )
+        infoCard.addView(makeText("Versi 1.0.0", 11f, MUTED))
+        content.addView(infoCard, sectionParams())
+    }
+
+.LayoutParams(-1, 0, 1f))
 
         buildHeader()
         buildModePanel()
