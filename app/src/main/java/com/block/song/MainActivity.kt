@@ -99,7 +99,14 @@ class MainActivity : Activity() {
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
 
-    override fun onCreate    private fun buildInterface() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Shizuku.addRequestPermissionResultListener(permissionListener)
+        buildInterface()
+        updateShizukuStatus()
+    }
+
+    private fun buildInterface() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(BG)
@@ -184,11 +191,14 @@ class MainActivity : Activity() {
             showPage(2)
         }
 
-        root.addView(navigation, LinearLayout.LayoutParams(-1, dp(58)).apply {
-            leftMargin = dp(10)
-            rightMargin = dp(10)
-            bottomMargin = dp(8)
-        })
+        root.addView(
+            navigation,
+            LinearLayout.LayoutParams(-1, dp(58)).apply {
+                leftMargin = dp(10)
+                rightMargin = dp(10)
+                bottomMargin = dp(8)
+            }
+        )
 
         setContentView(root)
         showPage(0)
@@ -196,9 +206,12 @@ class MainActivity : Activity() {
 
     private fun showPage(page: Int) {
         currentPage = page.coerceIn(0, 2)
-        pageHome.visibility = if (currentPage == 0) View.VISIBLE else View.GONE
-        pageMixer.visibility = if (currentPage == 1) View.VISIBLE else View.GONE
-        pageSettings.visibility = if (currentPage == 2) View.VISIBLE else View.GONE
+        pageHome.visibility =
+            if (currentPage == 0) View.VISIBLE else View.GONE
+        pageMixer.visibility =
+            if (currentPage == 1) View.VISIBLE else View.GONE
+        pageSettings.visibility =
+            if (currentPage == 2) View.VISIBLE else View.GONE
 
         navHome.background = rounded(
             if (currentPage == 0) PURPLE else 0xFF28232E.toInt(), 12
@@ -244,20 +257,6 @@ class MainActivity : Activity() {
         )
         infoCard.addView(makeText("Versi 1.0.0", 11f, MUTED))
         content.addView(infoCard, sectionParams())
-    }
-
-.LayoutParams(-1, 0, 1f))
-
-        buildHeader()
-        buildModePanel()
-        buildTabs()
-        buildVolumePanel()
-        buildPlaylist()
-        buildSoundboard()
-        OnlineMusicPanel.attach(this, content)
-        buildPlayerControls()
-
-        setContentView(root)
     }
 
     private fun buildHeader() {
